@@ -7,6 +7,7 @@ import cupProfiles from './cup-profiles.json';
 export const STEP = 1 / 120;
 export const ROPE_LENGTH = 0.4;
 export const BALL_RADIUS = DIM.ballRadius;
+export const FLOOR_Y = -0.32;
 export const KEN_ANCHOR = new Vector3(0, 0.0177681732, -0.00834);
 export const BALL_ANCHOR = new Vector3(0.00010475, 0.02959385, 0.00000020);
 const UP = new Vector3(0, 1, 0);
@@ -77,7 +78,7 @@ export class KendamaPhysics {
       .setMass(0.065).setFriction(0.65).setRestitution(0.16), this.ball);
     this.world.createImpulseJoint(RAPIER.JointData.rope(ROPE_LENGTH, KEN_ANCHOR, BALL_ANCHOR), this.ken, this.ball, true);
     this.world.createCollider(RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
-      .setTranslation(0, -0.37, 0).setFriction(0.7).setRestitution(0.18));
+      .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
     this.reset();
   }
 
@@ -141,23 +142,34 @@ export class KendamaPhysics {
     this.ken.setAngvel(new Vector3(), true);
     this.ken.resetForces(true);
     this.ken.resetTorques(true);
+    this.resetBall();
+    this.savePrevious();
+  }
+
+  /** Stop the tama below the current grip without moving or rotating the ken. */
+  resetBall() {
     // Align the string attachment above the ball's center so gravity creates no
     // pendulum swing or initial torque. Keep the string at its maximum length.
     const ballRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
       Math.atan2(BALL_ANCHOR.x, BALL_ANCHOR.y));
     const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(ballRotation);
-    const anchorDepth = ballAnchor.z - KEN_ANCHOR.z;
-    const initial = kenPosition.clone().add(KEN_ANCHOR)
+    const kenAnchor = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation()))
+      .add(vec(this.ken.translation()));
+    const anchorDepth = ballAnchor.z - kenAnchor.z;
+    const initial = kenAnchor
       .add(new Vector3(0, -Math.sqrt(ROPE_LENGTH ** 2 - anchorDepth ** 2), anchorDepth))
       .sub(ballAnchor);
     initial.z = 0;
+    // A low grip lets the ball rest on the floor with slack string.
+    initial.y = Math.max(FLOOR_Y + BALL_RADIUS, initial.y);
     this.ball.setTranslation(initial, true);
     this.ball.setRotation(ballRotation, true);
     this.ball.setLinvel(new Vector3(), true);
     this.ball.setAngvel(new Vector3(), true);
     this.ball.resetForces(true);
     this.ball.resetTorques(true);
-    this.savePrevious();
+    this.previousBall.copy(initial);
+    this.previousBallRotation.copy(ballRotation);
   }
 
   private savePrevious() {
