@@ -1,13 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import measured from './tama-profile.json';
+import { createMetricCollider, type MetricBody } from './physics-units';
 
 const PROFILE = measured.bore.map(([y, radius]) => [y / 1000, radius / 1000]);
 const SECTORS = 12;
 const HALF_TURN = Math.PI;
 
 /** Convex pieces of the wooden tama; the measured spike bore remains empty. */
-export function createTamaColliders(world: RAPIER.World, ball: RAPIER.RigidBody) {
+export function createTamaColliders(world: RAPIER.World, ball: MetricBody) {
   const inner = (y: number) => {
     // Continue the last measured taper to the axis above the bore end.
     // The submillimeter string tunnel is omitted from contact geometry.
@@ -24,7 +25,7 @@ export function createTamaColliders(world: RAPIER.World, ball: RAPIER.RigidBody)
   const make = (vertices: number[]) => {
     const shape = RAPIER.ColliderDesc.convexHull(new Float32Array(vertices));
     if (!shape) throw new Error('Could not build a tama bore collider');
-    colliders.push(world.createCollider(shape.setDensity(0)
+    colliders.push(createMetricCollider(world, shape.setDensity(0)
       .setFriction(0.65).setRestitution(0.16), ball));
   };
   for (let band = 0; band < cuts.length - 1; band++) {

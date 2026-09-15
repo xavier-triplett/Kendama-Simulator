@@ -4,6 +4,7 @@ import { MODEL_DIMENSIONS as DIM } from './assembly';
 import measuredProfiles from './measured-profiles.json';
 import cupProfiles from './cup-profiles.json';
 import { createTamaColliders } from './tama-collider';
+import { MetricBody, createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER, toPhysicsVector } from './physics-units';
 
 export const STEP = 1 / 120;
 export const ROPE_LENGTH = 0.4;
@@ -25,8 +26,8 @@ const quat = (q: { x: number; y: number; z: number; w: number }) => new Quaterni
 /** All lengths are meters. Pointer control and rigid bodies share the XY play plane. */
 export class KendamaPhysics {
   readonly world: RAPIER.World;
-  readonly ken: RAPIER.RigidBody;
-  readonly ball: RAPIER.RigidBody;
+  readonly ken: MetricBody;
+  readonly ball: MetricBody;
   readonly ballCollider: RAPIER.Collider;
   readonly ballColliders: RAPIER.Collider[];
   readonly target = new Vector3(0, 0.45, 0);
@@ -37,7 +38,8 @@ export class KendamaPhysics {
   private previousKenRotation = new Quaternion();
 
   constructor() {
-    this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    this.world = new RAPIER.World(toPhysicsVector({ x: 0, y: -9.81, z: 0 }));
+    this.world.lengthUnit = PHYSICS_UNITS_PER_METER;
     this.world.timestep = STEP;
     this.world.numSolverIterations = 12;
     // Compound ball/cup contacts need several velocity-solver passes to agree
@@ -45,7 +47,10 @@ export class KendamaPhysics {
     this.world.numInternalPgsIterations = 4;
     this.world.maxCcdSubsteps = 4;
     this.world.integrationParameters.normalizedAllowedLinearError = 0.0001;
-    this.ken = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
+    // Speculative contacts must not bridge the bore's real air gap and
+    // friction-lock the spike. Prediction is twice the 0.1 mm contact slop.
+    this.world.integrationParameters.normalizedPredictionDistance = 0.0002;
+    this.ken = createMetricBody(this.world, RAPIER.RigidBodyDesc.kinematicPositionBased()
       .setTranslation(0, 0.45, 0).setCcdEnabled(true).setCanSleep(false)
       .enabledTranslations(true, true, false)
       .enabledRotations(false, false, true));
@@ -57,7 +62,7 @@ export class KendamaPhysics {
       for (const [y, r] of [handleProfile[i], handleProfile[i + 1]]) {
         for (let j = 0; j < 20; j++) vertices.push(r * Math.cos(j * Math.PI / 10), y, r * Math.sin(j * Math.PI / 10));
       }
-      this.world.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
+      createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
         .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(0.1), this.ken);
     }
     const crossProfile = measuredProfiles.sarado.map(pair => pair.map(value => value / 1000));
@@ -66,7 +71,7 @@ export class KendamaPhysics {
       for (const [x, r] of [crossProfile[i], crossProfile[i + 1]]) {
         for (let j = 0; j < 20; j++) vertices.push(x, DIM.saradoY + r * Math.cos(j * Math.PI / 10), r * Math.sin(j * Math.PI / 10));
       }
-      this.world.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
+      createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
         .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(0.1), this.ken);
     }
     this.makeCup(CUP_RIM, CUP_NORMAL, DIM.bigCupRadius, DIM.bigCupDepth, cupProfiles['Big Cup'].outer);
@@ -79,14 +84,14 @@ export class KendamaPhysics {
           DIM.spikeShoulderY + heightMm / 1000, radiusMm / 1000 * Math.sin(i * Math.PI / 12));
       }
     }
-    this.world.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(spikeVertices))!
+    createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(spikeVertices))!
       .setMass(0.003).setRestitution(0.08), this.ken);
     // Analytic support inside the measured rounded spike tip improves narrow
     // contact robustness without changing the spike's exterior envelope.
-    this.world.createCollider(RAPIER.ColliderDesc.ball(0.00075)
+    createMetricCollider(this.world, RAPIER.ColliderDesc.ball(0.00075)
       .setTranslation(0, DIM.spikeTipY - 0.00075, 0)
       .setMass(0).setRestitution(0.08), this.ken);
-    this.ball = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+    this.ball = createMetricBody(this.world, RAPIER.RigidBodyDesc.dynamic()
       .enabledTranslations(true, true, false).enabledRotations(false, false, true)
       .setCcdEnabled(true).setCanSleep(false).setLinearDamping(0.045).setAngularDamping(0.12)
       // Keep the established 65 g centered mass reference; collider decomposition
@@ -96,8 +101,9 @@ export class KendamaPhysics {
     this.ballColliders = createTamaColliders(this.world, this.ball);
     this.ballCollider = this.ballColliders[0];
     this.ball.recomputeMassPropertiesFromColliders();
-    this.world.createImpulseJoint(RAPIER.JointData.rope(ROPE_LENGTH, KEN_ANCHOR, BALL_ANCHOR), this.ken, this.ball, true);
-    this.world.createCollider(RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
+    this.world.createImpulseJoint(RAPIER.JointData.rope(ROPE_LENGTH * PHYSICS_UNITS_PER_METER,
+      toPhysicsVector(KEN_ANCHOR), toPhysicsVector(BALL_ANCHOR)), this.ken.raw, this.ball.raw, true);
+    createMetricCollider(this.world, RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
       .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
     this.reset();
   }
@@ -145,7 +151,7 @@ export class KendamaPhysics {
     for (const vertices of pieces) {
       const shape = RAPIER.ColliderDesc.convexHull(vertices);
       if (!shape) throw new Error('Could not build a measured cup collider');
-      this.world.createCollider(shape.setMass(0.00936 / pieces.length)
+      createMetricCollider(this.world, shape.setMass(0.00936 / pieces.length)
         .setFriction(0.7).setRestitution(0.08), this.ken);
     }
   }

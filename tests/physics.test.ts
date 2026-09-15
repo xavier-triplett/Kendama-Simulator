@@ -129,9 +129,12 @@ test('turning a supporting cup sideways lets the ball fall away without any rele
     for (let tick = 0; tick < 180; tick++) physics.step();
     assert.ok(hasKenContact(physics));
     const supportedHeight = physics.ball.translation().y;
-    physics.targetAngle = 0;
     let separated = false;
-    for (let tick = 0; tick < 120; tick++) {
+    // A half-second smooth turn models a hand tilt; then hold for one second.
+    for (let tick = 0; tick < 180; tick++) {
+      const progress = Math.min(1, (tick + 1) / 60);
+      const blend = progress * progress * (3 - 2 * progress);
+      physics.targetAngle = -Math.PI / 2 * (1 - blend);
       physics.step();
       assertFreeContact(physics);
       if (!hasKenContact(physics) && localBall(physics).distanceTo(cupRest) > 0.05) separated = true;

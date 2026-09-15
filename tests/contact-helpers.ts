@@ -1,3 +1,4 @@
+import { PHYSICS_UNITS_PER_METER } from '../src/physics-units';
 import type { KendamaPhysics } from '../src/physics';
 
 /** Check every solid piece: a concave tama uses multiple convex colliders. */
@@ -10,7 +11,7 @@ export function hasKenContact(physics: KendamaPhysics, maximumDistance = 0.0008)
       if (kenCollider.parent()?.handle !== physics.ken.handle) return;
       physics.world.contactPair(ballCollider, kenCollider, manifold => {
         for (let point = 0; point < manifold.numContacts(); point++) {
-          if (manifold.contactDist(point) <= maximumDistance) contact = true;
+          if (manifold.contactDist(point) / PHYSICS_UNITS_PER_METER <= maximumDistance) contact = true;
         }
       });
     });
