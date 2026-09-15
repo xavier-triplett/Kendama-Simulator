@@ -40,7 +40,6 @@ export class GripInput {
       physics.targetAngle -= Math.max(-100, Math.min(100, event.deltaY)) * 0.003;
     }, { passive: false });
     window.addEventListener('keydown', event => {
-      if (event.code === 'Space') { event.preventDefault(); physics.release(); onReset(); }
       if (event.code === 'KeyR') { end(); physics.reset(); onReset(); }
     });
   }

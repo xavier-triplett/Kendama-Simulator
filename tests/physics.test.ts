@@ -1,9 +1,40 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
-import { BALL_ANCHOR, CUP_SEAT, SPIKE_SEAT, KEN_ANCHOR, ROPE_LENGTH, createPhysics, type KendamaPhysics } from '../src/physics';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { MODEL_DIMENSIONS as DIM } from '../src/assembly';
+import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, createPhysics, type KendamaPhysics } from '../src/physics';
 
 const zero = new Vector3();
+// Geometric resting position is used only to arrange controlled collision tests.
+const cupRest = new Vector3(...DIM.bigCupRim).add(new Vector3(
+  -Math.sqrt(DIM.ballRadius ** 2 - DIM.bigCupRadius ** 2), 0, 0));
+
+function assertFreeContact(physics: KendamaPhysics) {
+  assert.equal(physics.world.impulseJoints.len(), 1, 'Only the string joint may connect the bodies.');
+  physics.world.impulseJoints.forEach(joint => {
+    assert.notEqual(joint.type(), RAPIER.JointType.Fixed, 'Physical contact must never create a fixed attachment.');
+    assert.equal(joint.contactsEnabled(), true, 'Ken and ball contacts must remain enabled.');
+  });
+  assert.equal(physics.ball.isDynamic(), true);
+}
+
+function hasKenContact(physics: KendamaPhysics) {
+  let contact = false;
+  for (let index = 0; index < physics.ken.numColliders(); index++) {
+    physics.world.contactPair(physics.ballCollider, physics.ken.collider(index), manifold => {
+      for (let point = 0; point < manifold.numContacts(); point++) {
+        if (manifold.contactDist(point) <= 0.0008) contact = true;
+      }
+    });
+  }
+  return contact;
+}
+
+function localBall(physics: KendamaPhysics) {
+  return new Vector3().copy(physics.ball.translation()).sub(physics.ken.translation())
+    .applyQuaternion(new Quaternion().copy(physics.ken.rotation()).invert());
+}
 
 async function withPhysics(run: (physics: KendamaPhysics) => void) {
   const physics = await createPhysics();
@@ -80,111 +111,126 @@ test('identical fixed-tick input replays produce identical body states', async (
       translation: body.translation(), rotation: body.rotation(), velocity: body.linvel(), angularVelocity: body.angvel(),
     }));
     assert.deepEqual(state(first), state(second));
-    assert.equal(first.caught, second.caught);
+    assertFreeContact(first);
+    assertFreeContact(second);
   } finally { first.dispose(); second.dispose(); }
 });
 
-test('a slow centered drop catches on real cup contact and emits one event', async () => {
+test('a slow centered drop settles in the upward cup through persistent solid contact', async () => {
   await withPhysics(physics => {
-    const catches: string[] = [];
-    physics.onCatch = kind => catches.push(kind);
     turnBigCupUp(physics);
-    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
-    for (let tick = 0; tick < 90; tick++) physics.step();
-    assert.equal(physics.caught, 'cup');
-    assert.deepEqual(catches, ['cup']);
-    physics.release();
-    assert.equal(physics.caught, null);
+    placeBall(physics, cupRest.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
+    let contactTicks = 0;
+    for (let tick = 0; tick < 240; tick++) {
+      physics.step();
+      assertFreeContact(physics);
+      if (tick >= 180 && hasKenContact(physics)) contactTicks++;
+    }
+    assert.ok(contactTicks > 50, 'The cup must support the ball with persistent solver contact.');
+    assert.ok(localBall(physics).distanceTo(cupRest) < 0.008, 'The ball must rest in the bowl.');
+    assert.ok(new Vector3().copy(physics.ball.linvel()).length() < 0.04, 'The ball must settle without a fixed joint.');
   });
 });
 
-test('a caught ball follows a moving grip, then resumes physical motion on release', async () => {
+test('turning a supporting cup sideways lets the ball fall away without any release action', async () => {
   await withPhysics(physics => {
     turnBigCupUp(physics);
-    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
-    for (let tick = 0; tick < 45; tick++) physics.step();
-    assert.equal(physics.caught, 'cup');
-
-    physics.target.set(0.15, 0.55, 0);
+    placeBall(physics, cupRest.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
+    for (let tick = 0; tick < 180; tick++) physics.step();
+    assert.ok(hasKenContact(physics));
+    const supportedHeight = physics.ball.translation().y;
     physics.targetAngle = 0;
-    const localBall = () => new Vector3().copy(physics.ball.translation()).sub(physics.ken.translation())
-      .applyQuaternion(new Quaternion().copy(physics.ken.rotation()).invert());
-    const seat = CUP_SEAT;
+    let separated = false;
     for (let tick = 0; tick < 120; tick++) {
       physics.step();
-      assert.ok(localBall().distanceTo(seat) < 0.003, 'The caught ball must follow the ken while its grip moves and turns.');
+      assertFreeContact(physics);
+      if (!hasKenContact(physics) && localBall(physics).distanceTo(cupRest) > 0.05) separated = true;
     }
-    assert.equal(physics.caught, 'cup');
-    physics.release();
-    for (let tick = 0; tick < 20; tick++) physics.step();
-    assert.equal(physics.caught, null);
-    assert.ok(localBall().distanceTo(seat) > 0.015, 'Releasing the joint must allow gravity to move the ball away from the sideways cup.');
-    assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 0.005);
+    assert.ok(separated, 'Gravity must remove the ball from the turned cup without a release command.');
+    assert.ok(physics.ball.translation().y < supportedHeight - 0.1);
+    assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
   });
 });
 
-test('fast cup impact does not immediately become a successful catch', async () => {
+test('a fast cup impact produces collision response without attaching the ball', async () => {
   await withPhysics(physics => {
     turnBigCupUp(physics);
-    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.010, 0, 0)), new Vector3(0, -3, 0));
-    for (let tick = 0; tick < 5; tick++) physics.step();
-    assert.equal(physics.caught, null);
+    placeBall(physics, cupRest.clone().add(new Vector3(-0.010, 0, 0)), new Vector3(0, -3, 0));
+    let contact = false;
+    let maximumVerticalVelocity = -Infinity;
+    for (let tick = 0; tick < 30; tick++) {
+      physics.step();
+      contact ||= hasKenContact(physics);
+      maximumVerticalVelocity = Math.max(maximumVerticalVelocity, physics.ball.linvel().y);
+      assertFreeContact(physics);
+    }
+    assert.ok(contact, 'The ball must strike solid cup geometry.');
+    assert.ok(maximumVerticalVelocity > -1, 'The cup must oppose the incoming velocity.');
   });
 });
 
-test('passing through the cup region sideways does not score', async () => {
+test('a sideways pass retains free motion instead of snapping into the cup', async () => {
   await withPhysics(physics => {
     turnBigCupUp(physics);
-    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(3, -0.1, 0));
-    for (let tick = 0; tick < 8; tick++) physics.step();
-    assert.equal(physics.caught, null);
+    placeBall(physics, cupRest.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(3, -0.1, 0));
+    for (let tick = 0; tick < 12; tick++) {
+      physics.step();
+      assertFreeContact(physics);
+    }
+    assert.ok(localBall(physics).distanceTo(cupRest) > 0.1);
   });
 });
 
-test('proximity above a cup cannot score without solid contact', async () => {
+test('a nearby ball is not attracted or snapped to the cup', async () => {
   await withPhysics(physics => {
     physics.world.gravity = zero;
     turnBigCupUp(physics);
-    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)));
+    placeBall(physics, cupRest.clone().add(new Vector3(-0.015, 0, 0)));
+    const before = new Vector3().copy(physics.ball.translation());
     physics.step();
-    assert.equal(physics.caught, null);
+    assert.ok(new Vector3().copy(physics.ball.translation()).distanceTo(before) < 1e-6);
+    assert.equal(hasKenContact(physics), false);
+    assertFreeContact(physics);
   });
 });
 
-test('a sideways cup does not catch a ball that overlaps its seat', async () => {
+test('a ball beside an unsupported sideways cup falls under gravity', async () => {
   await withPhysics(physics => {
-    // With the ken upright, the big cup opens sideways along its local -X axis.
-    placeBall(physics, CUP_SEAT.clone());
-    for (let tick = 0; tick < 12; tick++) physics.step();
-    assert.equal(physics.caught, null);
+    placeBall(physics, cupRest.clone());
+    const before = physics.ball.translation().y;
+    for (let tick = 0; tick < 30; tick++) {
+      physics.step();
+      assertFreeContact(physics);
+    }
+    assert.ok(physics.ball.translation().y < before - 0.05);
+    assert.ok(localBall(physics).distanceTo(cupRest) > 0.05);
   });
 });
 
-test('slow spike entry catches only with the hole pointing toward the spike', async () => {
+test('spike contact keeps the ball dynamic and never adds an attachment joint', async () => {
   await withPhysics(physics => {
-    placeBall(physics, SPIKE_SEAT.clone().add(new Vector3(0, 0.015, 0)), new Vector3(0, -0.12, 0));
-    for (let tick = 0; tick < 30; tick++) physics.step();
-    assert.equal(physics.caught, 'spike');
-  });
-  await withPhysics(physics => {
-    placeBall(physics, SPIKE_SEAT.clone().add(new Vector3(0, 0.015, 0)), new Vector3(0, -0.12, 0),
-      new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI));
-    for (let tick = 0; tick < 30; tick++) physics.step();
-    assert.equal(physics.caught, null);
+    placeBall(physics, new Vector3(0.004, DIM.spikeTipY + DIM.ballRadius + 0.012, 0), new Vector3(0, -0.12, 0));
+    let contact = false;
+    for (let tick = 0; tick < 120; tick++) {
+      physics.step();
+      contact ||= hasKenContact(physics);
+      assertFreeContact(physics);
+    }
+    assert.ok(contact, 'The spike must participate in ordinary solid collision.');
   });
 });
 
-test('reset releases catches and restores the initial reproducible pose', async () => {
+test('reset after cup contact preserves only the string and restores the initial pose', async () => {
   await withPhysics(physics => {
     const original = new Vector3().copy(physics.ball.translation());
     turnBigCupUp(physics);
-    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
-    for (let tick = 0; tick < 30; tick++) physics.step();
-    assert.equal(physics.caught, 'cup');
+    placeBall(physics, cupRest.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
+    for (let tick = 0; tick < 180; tick++) physics.step();
+    assert.ok(hasKenContact(physics));
     physics.reset();
-    assert.equal(physics.caught, null);
+    assertFreeContact(physics);
     assert.ok(new Vector3().copy(physics.ball.translation()).distanceTo(original) < 1e-8);
     assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
-    assert.ok(new Vector3().copy(physics.ball.linvel()).length() === 0);
+    assert.equal(new Vector3().copy(physics.ball.linvel()).length(), 0);
   });
 });

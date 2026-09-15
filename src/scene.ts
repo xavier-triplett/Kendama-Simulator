@@ -23,8 +23,6 @@ export class KendamaScene {
   private readonly ballMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xb8392e, roughness: 0.25, metalness: 0, clearcoat: 0.65, clearcoatRoughness: 0.22,
   });
-  private lastCatch: 'cup' | 'spike' | null = null;
-  private catchTime = -100;
   private readonly anchorKen = new THREE.Vector3();
   private readonly anchorBall = new THREE.Vector3();
   private readonly tangent = new THREE.Vector3();
@@ -189,16 +187,11 @@ export class KendamaScene {
     return result;
   }
 
-  render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation, alphaTime: number, catchKind: 'cup' | 'spike' | null): void {
+  render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation): void {
     this.ken.position.copy(kenPosition);
     this.ken.quaternion.copy(kenRotation);
     this.ball.position.copy(ballPosition);
     this.ball.quaternion.copy(ballRotation);
-    if (catchKind && catchKind !== this.lastCatch) this.catchTime = alphaTime;
-    this.lastCatch = catchKind;
-    const flash = Math.max(0, 1 - (alphaTime - this.catchTime) / 0.6);
-    this.ballMaterial.emissive.setHex(0xffa35b);
-    this.ballMaterial.emissiveIntensity = flash * 0.35;
     this.updateRope();
     this.renderer.render(this.scene, this.camera);
   }

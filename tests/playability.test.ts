@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { BALL_ANCHOR, KEN_ANCHOR, createPhysics, ROPE_LENGTH } from '../src/physics';
 
 test('the string has a hard maximum length and the ball stays in the control plane', async () => {
@@ -29,34 +30,41 @@ test('the string has a hard maximum length and the ball stays in the control pla
   } finally { physics.dispose(); }
 });
 
-test('recorded grip movement lifts the default hanging ball into a physical cup catch', async () => {
+test('recorded grip movement lofts the hanging ball into solid ken contact without attaching it', async () => {
   const physics = await createPhysics();
   // This fixture contains only pointer target X/Y and grip angle, one per fixed tick.
   // Replay begins at reset; it never places, steers, or applies forces to the ball.
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
-  const events: string[] = [];
-  physics.onCatch = kind => events.push(kind);
   const startingHeight = physics.ball.translation().y;
   let highest = startingHeight;
   let solidContact = false;
+  let finalContact = false;
+  let consecutiveContactTicks = 0;
   try {
     for (const [x, y, angle] of path) {
       physics.target.set(x, y, 0);
       physics.targetAngle = angle;
       physics.step();
       highest = Math.max(highest, physics.ball.translation().y);
+      finalContact = false;
+      assert.equal(physics.world.impulseJoints.len(), 1, 'No attachment may be created during the demonstration.');
       for (let i = 0; i < physics.ken.numColliders(); i++) {
         physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
           for (let j = 0; j < manifold.numContacts(); j++) {
-            if (manifold.contactDist(j) <= 0.0008) solidContact = true;
+            if (manifold.contactDist(j) <= 0.0008) { solidContact = true; finalContact = true; }
           }
         });
       }
+      consecutiveContactTicks = finalContact ? consecutiveContactTicks + 1 : 0;
     }
     assert.ok(highest > startingHeight + 0.4, 'Grip movement must physically loft the hanging ball.');
     assert.ok(solidContact, 'The ball must hit solid ken geometry.');
-    assert.equal(physics.caught, 'cup');
-    assert.deepEqual(events, ['cup']);
+    assert.ok(consecutiveContactTicks >= 60, 'The cup must support the ball through persistent contact for the last half-second of the demonstration.');
+    assert.equal(physics.world.impulseJoints.len(), 1);
+    physics.world.impulseJoints.forEach(joint => {
+      assert.notEqual(joint.type(), RAPIER.JointType.Fixed, 'Physical contact must never create a fixed attachment.');
+      assert.equal(joint.contactsEnabled(), true);
+    });
   } finally { physics.dispose(); }
 });
 
@@ -79,11 +87,11 @@ test('the ball collides with the shaft and cannot pass through the ken', async (
     }
     assert.ok(contact, 'The rigid body solver must report actual solid contact.');
     assert.ok(minimumXVelocity < 0, 'The shaft must reverse the incoming ball velocity.');
-    assert.equal(physics.caught, null, 'A shaft collision cannot count as a catch.');
+    assert.equal(physics.world.impulseJoints.len(), 1, 'A shaft impact must not attach the ball.');
   } finally { physics.dispose(); }
 });
 
-test('the catch demonstration replays after a catch and after arbitrary play in the same world', async () => {
+test('the demonstration replays after contact and arbitrary play without accumulating joints', async () => {
   const physics = await createPhysics();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
   const replay = () => {
@@ -93,12 +101,13 @@ test('the catch demonstration replays after a catch and after arbitrary play in 
       physics.targetAngle = angle;
       physics.step();
     }
-    assert.equal(physics.caught, 'cup');
+    assert.equal(physics.world.impulseJoints.len(), 1);
+    physics.world.impulseJoints.forEach(joint => assert.equal(joint.contactsEnabled(), true));
+    for (const value of Object.values(physics.ball.translation())) assert.ok(Number.isFinite(value));
   };
   try {
     replay();
     replay();
-    physics.release();
     for (let tick = 0; tick < 240; tick++) {
       physics.target.set(Math.sin(tick / 13) * 0.4, 0.5 + Math.cos(tick / 19) * 0.3, 0);
       physics.targetAngle = Math.sin(tick / 17);
