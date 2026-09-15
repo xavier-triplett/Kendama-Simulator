@@ -17,15 +17,16 @@
     <p id="status" role="status">Loading physics…</p>
     <aside class="controls" aria-label="Game controls">
       <div class="control-heading"><span>FIND YOUR FLOW</span><span><kbd>H</kbd> Hide help</span></div>
-      <p class="compact-guide">Drag to move · Scroll to roll<br>Right drag to orient · W / S for depth</p>
+      <p class="compact-guide">WASD move · ← / → roll · ↑ / ↓ pitch<br>Shift + W / S depth · Shift + ← / → yaw<br>Mouse: drag to move · scroll to roll · right drag to orient</p>
       <div class="control-columns">
         <section>
           <h2>MOUSE & KEYS</h2>
           <dl>
-            <div><dt>Move / lift</dt><dd>Drag · Arrow keys</dd></div>
-            <div><dt>Roll</dt><dd>Scroll · Shift + drag · Q / E</dd></div>
-            <div><dt>Pitch / yaw</dt><dd>Right drag · I / K · J / L</dd></div>
-            <div><dt>Depth</dt><dd>W / S</dd></div>
+            <div><dt>Move / lift</dt><dd>W A S D · Drag</dd></div>
+            <div><dt>Roll</dt><dd>← / → · Scroll · Shift + drag</dd></div>
+            <div><dt>Pitch</dt><dd>↑ / ↓ · Right drag vertically</dd></div>
+            <div><dt>Yaw</dt><dd>Shift + ← / → · Right drag sideways</dd></div>
+            <div><dt>Depth</dt><dd>Shift + W / S</dd></div>
           </dl>
         </section>
         <section class="gamepad-help">
@@ -38,7 +39,7 @@
           </dl>
         </section>
       </div>
-      <div class="quick-keys"><span><kbd>B</kbd> Reset ball</span><span><kbd>R</kbd> Reset all</span><span><kbd>D</kbd> Spike demo</span><span><kbd>C</kbd> Color</span></div>
+      <div class="quick-keys"><span><kbd>B</kbd> Reset ball</span><span><kbd>R</kbd> Reset all</span><span><kbd>T</kbd> Spike demo</span><span><kbd>C</kbd> Color</span></div>
     </aside>
     <footer><span id="device">Mouse / keyboard · controller ready</span><span><kbd>M</kbd> <span id="sound">Sound on</span></span></footer>
     <script type="module" src="/src/main.ts"></script>

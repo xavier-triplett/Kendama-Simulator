@@ -94,7 +94,7 @@ test('wheel and tilt take over the final demo pose without replaying stale movem
   pointer('pointerdown', 0, 0);
   pointer('pointermove', 100, 100);
   step(2);
-  key('KeyD');
+  key('KeyT');
   physics.target.set(0.1, 0.6, 0);
   physics.targetAngle = -Math.PI / 2;
   input.sync();

@@ -3,8 +3,8 @@ import type { KendamaPhysics } from './physics';
 import { GripMotion } from './grip-motion';
 import { idleAxes, PadButtons, readPad } from './controller';
 
-const MOVE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyS',
-  'KeyQ', 'KeyE', 'KeyJ', 'KeyL', 'KeyI', 'KeyK']);
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
 /** Mouse, keys and controller prescribe the same smoothed physical grip. */
 export class GripInput {
@@ -23,6 +23,7 @@ export class GripInput {
   private lastX = 0;
   private lastY = 0;
   private keys = new Set<string>();
+  private shifted = false;
   private padAxes = idleAxes();
   private readonly padButtons = new PadButtons();
   private focused = true;
@@ -88,15 +89,21 @@ export class GripInput {
     }, { passive: false });
     window.addEventListener('keydown', event => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      this.shifted = event.shiftKey;
       if (MOVE_KEYS.has(event.code)) {
         event.preventDefault();
+        // A reset/demo clears held keys; auto-repeat must not revive them.
+        if (event.repeat && !this.keys.has(event.code)) return;
         this.onIntent();
         this.keys.add(event.code);
       }
-      if (event.code === 'KeyD') this.stop();
+      if (event.code === 'KeyT' && !event.repeat) this.stop();
       if (event.code === 'KeyR' && !event.repeat) { this.stop(); physics.reset(); this.sync(); onReset(); }
     });
-    window.addEventListener('keyup', event => this.keys.delete(event.code));
+    window.addEventListener('keyup', event => {
+      this.keys.delete(event.code);
+      this.shifted = event.shiftKey;
+    });
   }
 
   private clampTarget() {
@@ -121,7 +128,7 @@ export class GripInput {
     }
   }
 
-  stop() { this.endPointer?.(); this.keys.clear(); this.padAxes = idleAxes(); this.sync(); }
+  stop() { this.endPointer?.(); this.keys.clear(); this.shifted = false; this.padAxes = idleAxes(); this.sync(); }
 
   pollGamepad(): number[] {
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
@@ -136,12 +143,12 @@ export class GripInput {
   step(dt: number) {
     const key = (positive: string, negative: string) => Number(this.keys.has(positive)) - Number(this.keys.has(negative));
     const axes = {
-      x: this.padAxes.x + key('ArrowRight', 'ArrowLeft'),
-      y: this.padAxes.y + key('ArrowUp', 'ArrowDown'),
-      z: this.physics.spatial ? this.padAxes.z + key('KeyS', 'KeyW') : 0,
-      roll: this.padAxes.roll + key('KeyQ', 'KeyE'),
-      pitch: this.physics.spatial ? this.padAxes.pitch + key('KeyK', 'KeyI') : 0,
-      yaw: this.physics.spatial ? this.padAxes.yaw + key('KeyL', 'KeyJ') : 0,
+      x: this.padAxes.x + key('KeyD', 'KeyA'),
+      y: this.padAxes.y + (this.shifted ? 0 : key('KeyW', 'KeyS')),
+      z: this.physics.spatial ? this.padAxes.z + (this.shifted ? key('KeyS', 'KeyW') : 0) : 0,
+      roll: this.padAxes.roll + (this.shifted ? 0 : key('ArrowLeft', 'ArrowRight')),
+      pitch: this.physics.spatial ? this.padAxes.pitch + key('ArrowDown', 'ArrowUp') : 0,
+      yaw: this.physics.spatial ? this.padAxes.yaw + (this.shifted ? key('ArrowRight', 'ArrowLeft') : 0) : 0,
     };
     const active = Object.values(axes).some(value => value !== 0);
     if (active) {

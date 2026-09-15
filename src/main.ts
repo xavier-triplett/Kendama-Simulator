@@ -69,7 +69,7 @@ async function main() {
     audio.unlock();
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.code === 'KeyB') resetBall();
-    if (event.code === 'KeyD') startDemo();
+    if (event.code === 'KeyT') startDemo();
     if (event.code === 'KeyV') changeMode();
     if (event.code === 'KeyC') cycleColor();
     if (event.code === 'KeyH') document.body.classList.toggle('hide-help');

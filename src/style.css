@@ -34,7 +34,6 @@ footer { bottom: 20px; left: 30px; right: 30px; display: flex; justify-content: 
   .controls { left: 20px; width: 255px; padding: 12px 14px; }
   .control-columns { grid-template-columns: 1fr; margin-top: 10px; }
   .gamepad-help { display: none; }
-  dl div { display: flex; justify-content: space-between; gap: 8px; }
   dl { font-size: 9px; }
   .quick-keys { flex-wrap: wrap; gap: 7px 12px; }
   footer { left: 20px; right: 20px; }
@@ -43,6 +42,7 @@ footer { bottom: 20px; left: 30px; right: 30px; display: flex; justify-content: 
 @media (max-height: 600px) {
   .controls { bottom: 43px; padding: 10px 14px; }
   .control-columns { display: none; }
+  .compact-guide { display: block; font-size: 9px; line-height: 1.7; margin: 7px 0 0; opacity: .75; }
   .quick-keys { border: 0; padding-top: 0; margin-top: 8px; }
 }
 @media (max-width: 600px) {

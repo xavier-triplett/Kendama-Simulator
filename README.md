@@ -22,13 +22,13 @@ The game opens in **Free 3D**. **V** switches between full depth/rotation and **
 
 | Action | Mouse / keyboard | Standard controller |
 | --- | --- | --- |
-| Move / lift | Drag; arrow keys | Left stick moves across/depth; LT lowers, RT lifts |
-| Roll | Scroll, Shift + drag, Q / E | Right stick horizontally |
-| Pitch / yaw | Right drag; I / K and J / L | Right stick vertically; LB / RB |
-| Depth | W / S | Left stick vertically |
+| Move / lift | WASD (W up, S down, A left, D right); drag | Left stick moves across/depth; LT lowers, RT lifts |
+| Roll | ← / →; scroll; Shift + drag | Right stick horizontally |
+| Pitch / yaw | ↑ / ↓ for pitch, Shift + ← / → for yaw; right drag | Right stick vertically; LB / RB |
+| Depth | Shift + W away / S toward you | Left stick vertically |
 | Reset ball only | B | A / bottom face button |
 | Reset all | R | B / right face button |
-| Spike demo | D | X / left face button |
+| Spike demo | T | X / left face button |
 | Ball color | C | Y / top face button |
 | Change mode | V | View / Select |
 | Practice speed | 1: 50%, 2: 75%, 3: real time | Menu / Start cycles speed |
@@ -36,7 +36,9 @@ The game opens in **Free 3D**. **V** switches between full depth/rotation and **
 
 Controller labels use the standard Xbox layout; equivalent face-button positions work with other standard-mapped pads. Press a controller button with the browser focused to expose it to the browser. Plane Practice maps the left stick vertically to lift and ignores depth, pitch, and yaw.
 
-**B** stops the ball below the current ken without changing its pose. **R** restores the stationary hanging start. **D** replays a physical toss and spike landing in the current mode, using only prescribed grip targets. The 3D path moves the ken through a fixed clearance arc and beneath the ball at its hanging depth; all ball movement and orientation come from physics. Move to take over. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
+Keep your left hand on WASD and your right hand on the arrows. Hold Shift to change W / S from lift to depth and ← / → from roll to yaw; A / D and ↑ / ↓ keep their usual axes. Release Shift to return immediately. Depth, pitch, and yaw are available in Free 3D.
+
+**B** stops the ball below the current ken without changing its pose. **R** restores the stationary hanging start. **T** replays a physical toss and spike landing in the current mode, using only prescribed grip targets. The 3D path moves the ken through a fixed clearance arc and beneath the ball at its hanging depth; all ball movement and orientation come from physics. Move to take over. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
 
 Balance and cushion the ball using the cup's contact surface. Tilt or withdraw the support and it falls freely. There is no attachment, snapping, release control, or catch state. The white band around the hole helps read its orientation. The help panel is display-only; every action uses a quick key or controller input.
 
