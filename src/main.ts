@@ -12,7 +12,7 @@ async function main() {
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
   const clearStatus = () => { status.textContent = ''; };
-  new GripInput(app, physics, (x, y) => scene.pointerToWorld(x, y), clearStatus);
+  const input = new GripInput(app, physics, (x, y) => scene.pointerToWorld(x, y), clearStatus);
   const cancelDemo = () => { demoTick = -1; clearStatus(); };
   app.addEventListener('pointerdown', cancelDemo);
   app.addEventListener('wheel', cancelDemo);
@@ -20,10 +20,12 @@ async function main() {
     if (event.code === 'KeyR') cancelDemo();
     if (event.code === 'KeyB' && !event.repeat) {
       cancelDemo();
+      input.sync();
       physics.resetBall();
     }
     if (event.code === 'KeyD' && !event.repeat) {
       physics.reset();
+      input.sync();
       demoTick = 0;
       clearStatus();
       status.textContent = 'Physics demonstration · drag to take over';
@@ -44,6 +46,7 @@ async function main() {
     accumulator += Math.min((now - previousTime) / 1000, 0.1);
     previousTime = now;
     while (accumulator >= STEP) {
+      if (demoTick < 0) input.step(STEP);
       if (demoTick >= 0) {
         const target = catchDemo[demoTick++];
         if (target) {

@@ -24,21 +24,24 @@ test('D ends a held drag so old pointer motion cannot disrupt the demonstration 
     target.dispatchEvent(event);
   };
   try {
-    new GripInput(element as HTMLElement, physics as KendamaPhysics,
+    const input = new GripInput(element as HTMLElement, physics as KendamaPhysics,
       (x, y) => new Vector3(x, y, 0), () => {});
     dispatch(element, 'pointerdown', { pointerId: 1, button: 0, clientX: 0, clientY: 0, shiftKey: false });
     dispatch(element, 'pointermove', { pointerId: 1, clientX: 0.2, clientY: 0.3 });
-    assert.equal(physics.target.x, 0.2, 'Drag must initially control the handle.');
+    for (let tick = 0; tick < 90; tick++) input.step(1 / 120);
+    assert.equal(physics.target.x, 0.2, 'Drag must control the handle after the brief input smoothing.');
     dispatch(windowEvents, 'keydown', { code: 'KeyD', repeat: false });
     assert.equal(captured.size, 0, 'Demo start must relinquish the old drag capture.');
     assert.equal(classes.has('dragging'), false);
     // The demo has finished at its final grip target; an old held pointer moves.
     physics.target.set(0, 0.45, 0);
     dispatch(element, 'pointermove', { pointerId: 1, clientX: -0.5, clientY: 0.2 });
+    for (let tick = 0; tick < 90; tick++) input.step(1 / 120);
     assert.deepEqual(physics.target.toArray(), [0, 0.45, 0]);
     // An intentional new drag can still take control normally.
     dispatch(element, 'pointerdown', { pointerId: 2, button: 0, clientX: 0, clientY: 0, shiftKey: false });
     dispatch(element, 'pointermove', { pointerId: 2, clientX: 0.1, clientY: 0.1 });
+    for (let tick = 0; tick < 90; tick++) input.step(1 / 120);
     assert.equal(physics.target.x, 0.1);
   } finally {
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);

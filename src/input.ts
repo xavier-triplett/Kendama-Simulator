@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import type { KendamaPhysics } from './physics';
+import { GripMotion } from './grip-motion';
 
 /** Pointer Events make the same grip path usable by mouse, pen, and touch. */
 export class GripInput {
@@ -8,13 +9,21 @@ export class GripInput {
   private tiltStartX = 0;
   private tiltStartAngle = 0;
   private tilting = false;
+  private readonly motion = new GripMotion();
+  private moving = false;
+  private lastPointer = new Vector3();
+  private lastPointerX = 0;
 
-  constructor(element: HTMLElement, physics: KendamaPhysics,
+  constructor(element: HTMLElement, private readonly physics: KendamaPhysics,
     project: (x: number, y: number) => Vector3, onReset: () => void) {
+    this.sync();
     element.addEventListener('pointerdown', event => {
       if (this.pointer !== null || event.button !== 0) return;
+      this.sync();
       this.pointer = event.pointerId;
-      this.offset.copy(physics.target).sub(project(event.clientX, event.clientY));
+      this.lastPointerX = event.clientX;
+      this.lastPointer.copy(project(event.clientX, event.clientY));
+      this.offset.copy(physics.target).sub(this.lastPointer);
       this.tiltStartX = event.clientX;
       this.tiltStartAngle = physics.targetAngle;
       this.tilting = event.shiftKey;
@@ -23,11 +32,14 @@ export class GripInput {
     });
     element.addEventListener('pointermove', event => {
       if (event.pointerId !== this.pointer) return;
+      this.moving = true;
+      this.lastPointerX = event.clientX;
+      this.lastPointer.copy(project(event.clientX, event.clientY));
       if (this.tilting) {
-        physics.targetAngle = this.tiltStartAngle - (event.clientX - this.tiltStartX) * 0.008;
+        this.motion.targetAngle = this.tiltStartAngle - (event.clientX - this.tiltStartX) * 0.008;
       } else {
-        const point = project(event.clientX, event.clientY).add(this.offset);
-        physics.target.set(Math.max(-0.65, Math.min(0.65, point.x)), Math.max(0.12, Math.min(0.95, point.y)), 0);
+        const point = this.lastPointer.clone().add(this.offset);
+        this.motion.target.set(Math.max(-0.65, Math.min(0.65, point.x)), Math.max(0.12, Math.min(0.95, point.y)), 0);
       }
     });
     const end = () => {
@@ -42,11 +54,31 @@ export class GripInput {
     window.addEventListener('blur', end);
     element.addEventListener('wheel', event => {
       event.preventDefault();
-      physics.targetAngle -= Math.max(-100, Math.min(100, event.deltaY)) * 0.003;
+      if (!this.moving) this.sync();
+      this.moving = true;
+      this.motion.targetAngle -= Math.max(-100, Math.min(100, event.deltaY)) * 0.003;
     }, { passive: false });
     window.addEventListener('keydown', event => {
-      if (event.code === 'KeyD') end();
-      if (event.code === 'KeyR') { end(); physics.reset(); onReset(); }
+      if (event.code === 'KeyD') { end(); this.sync(); }
+      if (event.code === 'KeyR') { end(); physics.reset(); this.sync(); onReset(); }
     });
+  }
+
+  /** Forget queued input after reset or a demo, without changing the ken. */
+  sync() {
+    this.motion.reset(this.physics.target, this.physics.targetAngle);
+    this.moving = false;
+    if (this.pointer !== null) {
+      this.offset.copy(this.physics.target).sub(this.lastPointer);
+      this.tiltStartX = this.lastPointerX;
+      this.tiltStartAngle = this.physics.targetAngle;
+    }
+  }
+
+  step(dt: number) {
+    if (!this.moving) return;
+    this.motion.advance(dt);
+    this.physics.target.copy(this.motion.position);
+    this.physics.targetAngle = this.motion.angle;
   }
 }
