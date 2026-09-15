@@ -2,7 +2,7 @@ import './style.css';
 import { createPhysics, STEP } from './physics';
 import { KendamaScene } from './scene';
 import { GripInput } from './input';
-import catchDemo from '../tests/cup-catch-path.json';
+import { SPIKE_DEMO } from './spike-demo';
 
 async function main() {
   const app = document.querySelector<HTMLElement>('#app')!;
@@ -30,7 +30,7 @@ async function main() {
       input.sync();
       demoTick = 0;
       clearStatus();
-      status.textContent = 'Physics demonstration · drag to take over';
+      status.textContent = 'Spike demonstration · drag to take over';
     }
   });
   clearStatus();
@@ -51,7 +51,7 @@ async function main() {
     while (accumulator >= STEP) {
       if (demoTick < 0) input.step(STEP);
       if (demoTick >= 0) {
-        const target = catchDemo[demoTick++];
+        const target = SPIKE_DEMO[demoTick++];
         if (target) {
           physics.target.set(target[0], target[1], 0);
           physics.targetAngle = target[2];

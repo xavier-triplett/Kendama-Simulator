@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import cupPath from './cup-catch-path.json';
+import { hasKenContact } from './contact-helpers';
 import { Quaternion, Vector3 } from 'three';
 import { GripMotion } from '../src/grip-motion';
 import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics, type KendamaPhysics } from '../src/physics';
@@ -100,5 +102,32 @@ test('a small swing keeps the gravity-driven pendulum period and is not frozen w
       assert.ok(Math.abs(crossings[index] - crossings[index - 1] - expectedPeriod) < 0.04,
         'Low-speed motion must retain the pendulum period set by gravity and tether length.');
     }
+  } finally { physics.dispose(); }
+});
+
+
+test('a stationary cup does not create angular jolts while supporting the ball', async () => {
+  const physics = await createPhysics();
+  try {
+    for (const [x, y, angle] of cupPath) {
+      physics.target.set(x, y, 0);
+      physics.targetAngle = angle;
+      physics.step();
+    }
+    for (let tick = 0; tick < 120; tick++) physics.step();
+    let maximumSpin = 0;
+    let maximumEnergyGain = 0;
+    let previousEnergy = mechanicalEnergy(physics);
+    for (let tick = 0; tick < 2400; tick++) {
+      physics.step();
+      assert.ok(hasKenContact(physics), 'The untouched cup must maintain support.');
+      const energy = mechanicalEnergy(physics);
+      maximumEnergyGain = Math.max(maximumEnergyGain, energy - previousEnergy);
+      maximumSpin = Math.max(maximumSpin, Math.abs(physics.ball.angvel().z));
+      previousEnergy = energy;
+    }
+    assert.ok(maximumSpin < 0.3, `Stationary contacts created angular jolts: ${maximumSpin} rad/s.`);
+    assert.ok(maximumEnergyGain < 0.000003,
+      `Stationary contacts added ${maximumEnergyGain} J in one step.`);
   } finally { physics.dispose(); }
 });

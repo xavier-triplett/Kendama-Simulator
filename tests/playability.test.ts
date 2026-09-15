@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
+import { hasKenContact } from './contact-helpers';
 import { BALL_ANCHOR, BALL_RADIUS, CUP_RIM, KEN_ANCHOR, createPhysics, ROPE_LENGTH } from '../src/physics';
 
 test('the string has a hard maximum length and the ball stays in the control plane', async () => {
@@ -30,10 +31,10 @@ test('the string has a hard maximum length and the ball stays in the control pla
   } finally { physics.dispose(); }
 });
 
-test('recorded grip movement lofts the hanging ball into solid ken contact without attaching it', async () => {
+test('recorded cup practice movement lofts the hanging ball into solid ken contact without attaching it', async () => {
   const physics = await createPhysics();
   // This fixture contains only pointer target X/Y and grip angle, one per fixed tick.
-  // D starts from the same stationary hanging pose as the player reset.
+  // Cup practice starts from the same stationary hanging pose as the player reset.
   // Replay only moves the held ken; it never places, steers, or applies forces to the ball.
   physics.reset();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
@@ -50,13 +51,8 @@ test('recorded grip movement lofts the hanging ball into solid ken contact witho
       highest = Math.max(highest, physics.ball.translation().y);
       finalContact = false;
       assert.equal(physics.world.impulseJoints.len(), 1, 'No attachment may be created during the demonstration.');
-      for (let i = 0; i < physics.ken.numColliders(); i++) {
-        physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
-          for (let j = 0; j < manifold.numContacts(); j++) {
-            if (manifold.contactDist(j) <= 0.0008) { solidContact = true; finalContact = true; }
-          }
-        });
-      }
+      finalContact = hasKenContact(physics);
+      solidContact ||= finalContact;
       consecutiveContactTicks = finalContact ? consecutiveContactTicks + 1 : 0;
     }
     assert.ok(highest > startingHeight + 0.4, 'Grip movement must physically loft the hanging ball.');
@@ -88,11 +84,7 @@ test('the ball collides with the shaft and cannot pass through the ken', async (
     for (let tick = 0; tick < 14; tick++) {
       physics.step();
       minimumXVelocity = Math.min(minimumXVelocity, physics.ball.linvel().x);
-      for (let i = 0; i < physics.ken.numColliders(); i++) {
-        physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
-          if (manifold.numContacts() > 0) contact = true;
-        });
-      }
+      contact ||= hasKenContact(physics);
       assert.ok(physics.ball.translation().x < physics.ken.translation().x, 'The ball must remain on the impact side.');
     }
     assert.ok(contact, 'The rigid body solver must report actual solid contact.');
@@ -101,20 +93,9 @@ test('the ball collides with the shaft and cannot pass through the ken', async (
   } finally { physics.dispose(); }
 });
 
-test('the demonstration keeps catching after idle, reset, contact, and arbitrary play without attachments', async () => {
+test('the cup practice replay keeps catching after idle, reset, contact, and arbitrary play without attachments', async () => {
   const physics = await createPhysics();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
-  const hasContact = () => {
-    let contact = false;
-    for (let i = 0; i < physics.ken.numColliders(); i++) {
-      physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
-        for (let j = 0; j < manifold.numContacts(); j++) {
-          if (manifold.contactDist(j) <= 0.0008) contact = true;
-        }
-      });
-    }
-    return contact;
-  };
   const replay = (context: string) => {
     physics.reset();
     let consecutiveContactTicks = 0;
@@ -122,13 +103,13 @@ test('the demonstration keeps catching after idle, reset, contact, and arbitrary
       physics.target.set(x, y, 0);
       physics.targetAngle = angle;
       physics.step();
-      consecutiveContactTicks = hasContact() ? consecutiveContactTicks + 1 : 0;
+      consecutiveContactTicks = hasKenContact(physics) ? consecutiveContactTicks + 1 : 0;
     }
     assert.ok(consecutiveContactTicks >= 60, `${context}: the cup must support the ball for the final half-second.`);
     // The recorded input ending must not let the ball fall away or depend on a latch.
     for (let tick = 0; tick < 240; tick++) {
       physics.step();
-      assert.ok(hasContact(), `${context}: physical cup support must continue after playback ends (tick ${tick}).`);
+      assert.ok(hasKenContact(physics), `${context}: physical cup support must continue after playback ends (tick ${tick}).`);
     }
     assert.equal(physics.world.impulseJoints.len(), 1);
     physics.world.impulseJoints.forEach(joint => assert.equal(joint.contactsEnabled(), true));

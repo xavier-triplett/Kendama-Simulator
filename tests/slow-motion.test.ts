@@ -2,21 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { GripMotion } from '../src/grip-motion';
-import { createPhysics, CUP_RIM, STEP, type KendamaPhysics } from '../src/physics';
+import { createPhysics, CUP_RIM, STEP } from '../src/physics';
+import { hasKenContact } from './contact-helpers';
 
 const demo: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
-
-function supported(physics: KendamaPhysics) {
-  let contact = false;
-  for (let i = 0; i < physics.ken.numColliders(); i++) {
-    physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
-      for (let j = 0; j < manifold.numContacts(); j++) {
-        if (manifold.contactDist(j) <= 0.0008) contact = true;
-      }
-    });
-  }
-  return contact;
-}
 
 // Pixel-sized events are intentionally much less frequent than solver ticks.
 // Smooth per-tick targets alone would miss the reported slow-drag regression.
@@ -53,7 +42,7 @@ for (const seated of [false, true]) {
             maximumBallSpeed = Math.max(maximumBallSpeed, Math.hypot(velocity.x, velocity.y, velocity.z));
             maximumSpin = Math.max(maximumSpin, Math.abs(physics.ball.angvel().z));
             if (seated) {
-              assert.ok(supported(physics), 'Gentle vertical input must not bounce the ball out of contact.');
+              assert.ok(hasKenContact(physics), 'Gentle vertical input must not bounce the ball out of contact.');
               assert.ok(Math.abs(ball.x - ken.x - CUP_RIM.y) < 0.003, 'The ball must stay inside the upward-facing big cup.');
             }
           };

@@ -3,6 +3,7 @@ import { Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import measuredProfiles from './measured-profiles.json';
 import cupProfiles from './cup-profiles.json';
+import { createTamaColliders } from './tama-collider';
 
 export const STEP = 1 / 120;
 export const ROPE_LENGTH = 0.4;
@@ -27,6 +28,7 @@ export class KendamaPhysics {
   readonly ken: RAPIER.RigidBody;
   readonly ball: RAPIER.RigidBody;
   readonly ballCollider: RAPIER.Collider;
+  readonly ballColliders: RAPIER.Collider[];
   readonly target = new Vector3(0, 0.45, 0);
   targetAngle = 0;
   private previousBall = new Vector3();
@@ -38,6 +40,9 @@ export class KendamaPhysics {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
     this.world.numSolverIterations = 12;
+    // Compound ball/cup contacts need several velocity-solver passes to agree
+    // on friction impulses; a single pass produces resting angular jolts.
+    this.world.numInternalPgsIterations = 4;
     this.world.maxCcdSubsteps = 4;
     this.world.integrationParameters.normalizedAllowedLinearError = 0.0001;
     this.ken = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
@@ -76,11 +81,21 @@ export class KendamaPhysics {
     }
     this.world.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(spikeVertices))!
       .setMass(0.003).setRestitution(0.08), this.ken);
+    // Analytic support inside the measured rounded spike tip improves narrow
+    // contact robustness without changing the spike's exterior envelope.
+    this.world.createCollider(RAPIER.ColliderDesc.ball(0.00075)
+      .setTranslation(0, DIM.spikeTipY - 0.00075, 0)
+      .setMass(0).setRestitution(0.08), this.ken);
     this.ball = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
       .enabledTranslations(true, true, false).enabledRotations(false, false, true)
-      .setCcdEnabled(true).setCanSleep(false).setLinearDamping(0.045).setAngularDamping(0.12));
-    this.ballCollider = this.world.createCollider(RAPIER.ColliderDesc.ball(BALL_RADIUS)
-      .setMass(0.065).setFriction(0.65).setRestitution(0.16), this.ball);
+      .setCcdEnabled(true).setCanSleep(false).setLinearDamping(0.045).setAngularDamping(0.12)
+      // Keep the established 65 g centered mass reference; collider decomposition
+      // must not multiply mass or change it with hull tessellation.
+      .setAdditionalMassProperties(0.065, new Vector3(),
+        new Vector3().setScalar(0.4 * 0.065 * BALL_RADIUS ** 2), new Quaternion()));
+    this.ballColliders = createTamaColliders(this.world, this.ball);
+    this.ballCollider = this.ballColliders[0];
+    this.ball.recomputeMassPropertiesFromColliders();
     this.world.createImpulseJoint(RAPIER.JointData.rope(ROPE_LENGTH, KEN_ANCHOR, BALL_ANCHOR), this.ken, this.ball, true);
     this.world.createCollider(RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
       .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
@@ -165,8 +180,12 @@ export class KendamaPhysics {
       .add(new Vector3(0, -Math.sqrt(ROPE_LENGTH ** 2 - anchorDepth ** 2), anchorDepth))
       .sub(ballAnchor);
     initial.z = 0;
-    // A low grip lets the ball rest on the floor with slack string.
-    initial.y = Math.max(FLOOR_Y + BALL_RADIUS, initial.y);
+    // A low grip rests the hole's flat lip on the floor. Its missing lower
+    // spherical cap cannot support the ball at the old sphere-radius height.
+    if (initial.y < FLOOR_Y - DIM.ballHoleLipY) {
+      initial.y = FLOOR_Y - DIM.ballHoleLipY;
+      ballRotation.identity();
+    }
     this.ball.setTranslation(initial, true);
     this.ball.setRotation(ballRotation, true);
     this.ball.setLinvel(new Vector3(), true);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
+import { hasKenContact } from './contact-helpers';
 import { MODEL_DIMENSIONS as DIM } from '../src/assembly';
 import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, createPhysics, type KendamaPhysics } from '../src/physics';
 
@@ -17,18 +18,6 @@ function assertFreeContact(physics: KendamaPhysics) {
     assert.equal(joint.contactsEnabled(), true, 'Ken and ball contacts must remain enabled.');
   });
   assert.equal(physics.ball.isDynamic(), true);
-}
-
-function hasKenContact(physics: KendamaPhysics) {
-  let contact = false;
-  for (let index = 0; index < physics.ken.numColliders(); index++) {
-    physics.world.contactPair(physics.ballCollider, physics.ken.collider(index), manifold => {
-      for (let point = 0; point < manifold.numContacts(); point++) {
-        if (manifold.contactDist(point) <= 0.0008) contact = true;
-      }
-    });
-  }
-  return contact;
 }
 
 function localBall(physics: KendamaPhysics) {

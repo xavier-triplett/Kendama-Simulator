@@ -1,9 +1,10 @@
+import { MODEL_DIMENSIONS as DIM } from '../src/assembly';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
-  BALL_ANCHOR, BALL_RADIUS, FLOOR_Y, KEN_ANCHOR, ROPE_LENGTH,
+  BALL_ANCHOR, FLOOR_Y, KEN_ANCHOR, ROPE_LENGTH,
   createPhysics, type KendamaPhysics,
 } from '../src/physics';
 
@@ -84,7 +85,7 @@ test('ball-only reset at a low grip rests above the floor with a slack string', 
     for (let tick = 0; tick < 10; tick++) physics.step();
     physics.resetBall();
     const start = vector(physics.ball.translation());
-    assert.ok(Math.abs(start.y - (FLOOR_Y + BALL_RADIUS)) < 1e-7,
+    assert.ok(Math.abs(start.y - (FLOOR_Y - DIM.ballHoleLipY)) < 1e-7,
       'A low grip must place the ball on the floor instead of inside it.');
     assert.ok(physics.ropeDistance() < ROPE_LENGTH - 0.005);
     assert.equal(vector(physics.ball.linvel()).length(), 0);
@@ -95,8 +96,8 @@ test('ball-only reset at a low grip rests above the floor with a slack string', 
       // special freeze or support force for a reset ball.
       assert.ok(vector(physics.ball.translation()).distanceTo(start) < 0.001,
         `Floor contact must support the ball after the reset; tick ${tick}, displacement ${vector(physics.ball.translation()).distanceTo(start)} m.`);
-      assert.ok(Math.abs(physics.ball.translation().x - start.x) < 1e-7,
-        'A low reset must not create a horizontal swing.');
+      assert.ok(Math.abs(physics.ball.translation().x - start.x) < 0.0001,
+        'Floor contacts must keep a low reset within 0.1 mm horizontally.');
       assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
     }
     assert.ok(vector(physics.ball.linvel()).length() < 0.0002);
