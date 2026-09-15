@@ -26,7 +26,7 @@ export function createTamaColliders(world: RAPIER.World, ball: MetricBody) {
     const shape = RAPIER.ColliderDesc.convexHull(new Float32Array(vertices));
     if (!shape) throw new Error('Could not build a tama bore collider');
     colliders.push(createMetricCollider(world, shape.setDensity(0)
-      .setFriction(0.65).setRestitution(0.16), ball));
+      .setFriction(0.65).setRestitution(0), ball));
   };
   for (let band = 0; band < cuts.length - 1; band++) {
     const low = cuts[band], high = cuts[band + 1];

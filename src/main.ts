@@ -121,7 +121,7 @@ async function main() {
         }
       }
       physics.step();
-      audio.observe(physics.ball.linvel(), physics.touchingKen(), STEP);
+      audio.observe(physics.ball.linvel(), physics.lastStepHadKenContact, STEP);
       accumulator -= STEP;
     }
     const pose = physics.sample(accumulator / STEP);

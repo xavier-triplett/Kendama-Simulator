@@ -1,3 +1,4 @@
+import { collisionGroupsAllowContact } from '../src/tama-contact';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -62,7 +63,7 @@ function assertShallowContact(physics: KendamaPhysics, context: string) {
   let penetration = 0;
   for (const ballCollider of physics.ballColliders) {
     physics.world.contactPairsWith(ballCollider, kenCollider => {
-      if (kenCollider.parent()?.handle !== physics.ken.handle) return;
+      if (kenCollider.parent()?.handle !== physics.ken.handle || !collisionGroupsAllowContact(ballCollider, kenCollider)) return;
       const contact = ballCollider.contactCollider(kenCollider, 0);
       if (contact) penetration = Math.max(penetration, -contact.distance / PHYSICS_UNITS_PER_METER);
     });

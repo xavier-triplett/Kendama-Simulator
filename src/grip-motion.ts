@@ -5,6 +5,7 @@ import { Vector3 } from 'three';
 // This filters player input only; ball forces never influence the held ken.
 const RESPONSE = 50;
 export const MAX_GRIP_SPEED = 3.5;
+export const MAX_GRIP_ACCELERATION = 60;
 export const MAX_GRIP_ANGULAR_SPEED = 8;
 
 function smooth(value: number, velocity: number, target: number, dt: number): [number, number] {
@@ -24,6 +25,7 @@ export class GripMotion {
   yaw = 0;
   targetYaw = 0;
   private velocity = new Vector3();
+  private commandVelocity = new Vector3();
   private angularVelocity = 0;
   private pitchVelocity = 0;
   private yawVelocity = 0;
@@ -31,6 +33,7 @@ export class GripMotion {
   stopTranslation(axis: 'x' | 'y' | 'z') {
     this.target[axis] = this.position[axis];
     this.velocity[axis] = 0;
+    this.commandVelocity[axis] = 0;
   }
 
   stopRotation(axis: 'roll' | 'pitch' | 'yaw') {
@@ -44,6 +47,7 @@ export class GripMotion {
     this.target.copy(position);
     this.angle = this.targetAngle = angle;
     this.velocity.set(0, 0, 0);
+    this.commandVelocity.set(0, 0, 0);
     this.angularVelocity = 0;
     this.pitch = this.targetPitch = pitch;
     this.yaw = this.targetYaw = yaw;
@@ -67,6 +71,17 @@ export class GripMotion {
       displacement.setLength(MAX_GRIP_SPEED * dt);
       this.position.copy(previous).add(displacement);
       this.velocity.copy(displacement).divideScalar(dt);
+    }
+    // Bound changes in the velocity actually sent to the held body. A speed
+    // limit alone permits an abrupt reversal to pump excessive energy through
+    // the taut string. This shapes the hand command, without altering the ball.
+    const nextVelocity = this.position.clone().sub(previous).divideScalar(dt);
+    const velocityChange = nextVelocity.clone().sub(this.commandVelocity);
+    if (velocityChange.length() > MAX_GRIP_ACCELERATION * dt) {
+      velocityChange.setLength(MAX_GRIP_ACCELERATION * dt);
+      nextVelocity.copy(this.commandVelocity).add(velocityChange);
+      this.position.copy(previous).addScaledVector(nextVelocity, dt);
+      this.velocity.copy(nextVelocity);
     }
     const turn = new Vector3(this.angle, this.pitch, this.yaw).sub(oldAngles);
     // Euler axes can reinforce one another when pitched. The sum of their
@@ -99,5 +114,6 @@ export class GripMotion {
       this.yaw = this.targetYaw;
       this.yawVelocity = 0;
     }
+    this.commandVelocity.copy(this.position).sub(previous).divideScalar(dt);
   }
 }

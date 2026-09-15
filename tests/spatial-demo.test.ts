@@ -3,19 +3,33 @@ import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from '../src/assembly';
 import { createPhysics, ROPE_LENGTH, STEP, type KendamaPhysics } from '../src/physics';
-import { MAX_GRIP_SPEED, MAX_GRIP_ANGULAR_SPEED } from '../src/grip-motion';
-import { SPATIAL_SPIKE_DEMO } from '../src/spike-demo';
+import { MAX_GRIP_SPEED, MAX_GRIP_ANGULAR_SPEED, MAX_GRIP_ACCELERATION } from '../src/grip-motion';
+import { SPIKE_DEMO, SPATIAL_SPIKE_DEMO } from '../src/spike-demo';
 import bore from '../src/tama-profile.json';
 import { hasKenContact } from './contact-helpers';
 
-test('the demonstration stays within the player grip speed and rotation limits', () => {
-  for (let i = 1; i < SPATIAL_SPIKE_DEMO.length; i++) {
-    const previous = SPATIAL_SPIKE_DEMO[i - 1], current = SPATIAL_SPIKE_DEMO[i];
-    const speed = Math.hypot(current[0] - previous[0], current[1] - previous[1], current[2] - previous[2]) / STEP;
-    assert.ok(speed <= MAX_GRIP_SPEED, 'The demo must not require a faster hand than player controls allow.');
-    assert.ok(Math.abs(current[3] - previous[3]) / STEP <= MAX_GRIP_ANGULAR_SPEED);
-  }
-});
+for (const [mode, path] of [
+  ['spatial', SPATIAL_SPIKE_DEMO],
+  ['plane', SPIKE_DEMO.map(([x, y, roll]) => [x, y, 0, roll] as const)],
+] as const) {
+  test(`the ${mode} demonstration stays within player speed, acceleration, and rotation limits`, () => {
+    const previousVelocity = new Vector3();
+    let previous = [0, 0.45, 0, 0];
+    for (const current of path) {
+      const velocity = new Vector3(current[0] - previous[0], current[1] - previous[1], current[2] - previous[2])
+        .divideScalar(STEP);
+      assert.ok(velocity.length() <= MAX_GRIP_SPEED + 1e-8,
+        'The demo must not require a faster hand than player controls allow.');
+      assert.ok(velocity.distanceTo(previousVelocity) / STEP <= MAX_GRIP_ACCELERATION + 1e-7,
+        'The lift and clearance reversal must stay within the same hand acceleration as play.');
+      assert.ok(Math.abs(current[3] - previous[3]) / STEP <= MAX_GRIP_ANGULAR_SPEED);
+      previous = [...current];
+      previousVelocity.copy(velocity);
+    }
+    assert.ok(previousVelocity.length() / STEP <= MAX_GRIP_ACCELERATION,
+      'Ending the replay must not require an instantaneous hand stop.');
+  });
+}
 
 function assertSpiked(physics: KendamaPhysics) {
   const tip = new Vector3(0, DIM.spikeTipY, 0).applyQuaternion(physics.ken.rotation())

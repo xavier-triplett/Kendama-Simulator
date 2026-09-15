@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Euler, Quaternion, Vector3 } from 'three';
-import { GripMotion, MAX_GRIP_ANGULAR_SPEED, MAX_GRIP_SPEED } from '../src/grip-motion';
+import { GripMotion, MAX_GRIP_ACCELERATION, MAX_GRIP_ANGULAR_SPEED, MAX_GRIP_SPEED } from '../src/grip-motion';
 
 function orientation(grip: GripMotion) {
   return new Quaternion().setFromEuler(new Euler(grip.pitch, grip.yaw, grip.angle, 'YXZ'));
@@ -23,7 +23,47 @@ for (const dt of [1 / 30, 1 / 60, 1 / 120, 1 / 240]) {
     }
     assert.ok(maximumSpeed > MAX_GRIP_SPEED * 0.99, 'The test must exercise saturation rather than idle smoothing.');
   });
+
+  test(`abrupt diagonal reversals bound the actual hand acceleration at ${1 / dt} Hz`, () => {
+    const grip = new GripMotion();
+    grip.reset(new Vector3(0, 0.45, 0), 0);
+    const previousVelocity = new Vector3();
+    let peakAcceleration = 0;
+    let reversed = false;
+    for (let tick = 0; tick < 360; tick++) {
+      const phase = Math.floor(tick * dt / 0.2);
+      grip.target.set(0.4 * Math.sin(phase * 2.41), 0.45 + 0.3 * Math.cos(phase * 1.17),
+        0.3 * Math.sin(phase * 1.83));
+      const previous = grip.position.clone();
+      grip.advance(dt);
+      const velocity = grip.position.clone().sub(previous).divideScalar(dt);
+      const acceleration = velocity.distanceTo(previousVelocity) / dt;
+      assert.ok(acceleration <= MAX_GRIP_ACCELERATION + 1e-7,
+        `A target reversal commanded ${acceleration} m/s².`);
+      assert.ok(velocity.length() <= MAX_GRIP_SPEED + 1e-8);
+      peakAcceleration = Math.max(peakAcceleration, acceleration);
+      reversed ||= previousVelocity.x > 0 && velocity.x < 0;
+      previousVelocity.copy(velocity);
+    }
+    assert.ok(peakAcceleration > MAX_GRIP_ACCELERATION * 0.99, 'Exercise the acceleration limit.');
+    assert.ok(reversed, 'Exercise a reversal instead of only accelerating from rest.');
+  });
 }
+
+test('limiting hand acceleration preserves a responsive reach and exact settling', () => {
+  const grip = new GripMotion();
+  grip.reset(new Vector3(), 0);
+  grip.target.set(0.25, 0, 0);
+  let reachedNinetyPercent = false;
+  for (let tick = 1; tick <= 240; tick++) {
+    grip.advance(1 / 120);
+    assert.ok(grip.position.x >= 0 && grip.position.x <= 0.25,
+      'A deliberate reach must not overshoot the cursor.');
+    if (tick <= 18 && grip.position.x >= 0.225) reachedNinetyPercent = true;
+  }
+  assert.ok(reachedNinetyPercent, 'A 25 cm reach must cover 90% of its distance within 150 ms.');
+  assert.deepEqual(grip.position.toArray(), grip.target.toArray());
+});
 
 test('combined roll, pitch, and yaw commands bound actual 3D angular speed', () => {
   for (const dt of [1 / 60, 1 / 120]) {

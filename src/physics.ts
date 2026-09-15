@@ -4,9 +4,13 @@ import { MODEL_DIMENSIONS as DIM } from './assembly';
 import measuredProfiles from './measured-profiles.json';
 import cupProfiles from './cup-profiles.json';
 import { createTamaColliders } from './tama-collider';
+import { collisionGroupsAllowContact, TamaContactModel } from './tama-contact';
 import { MetricBody, createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER, toPhysicsVector } from './physics-units';
 
 export const STEP = 1 / 120;
+export const MAX_PHYSICS_SUBSTEPS = 16;
+const MAX_SURFACE_TRAVEL = 0.002;
+const KEN_BOUNDING_RADIUS = 0.105;
 export const ROPE_LENGTH = 0.4;
 export const BALL_RADIUS = DIM.ballRadius;
 export const FLOOR_Y = -0.32;
@@ -35,6 +39,11 @@ export class KendamaPhysics {
   targetPitch = 0;
   targetYaw = 0;
   spatial = false;
+  lastSubsteps = 1;
+  /** Includes impacts that begin and end between two public simulation ticks. */
+  lastStepHadKenContact = false;
+  private readonly contactEvents = new RAPIER.EventQueue(true);
+  private readonly tamaContact: TamaContactModel;
   private previousBall = new Vector3();
   private previousKen = new Vector3();
   private previousBallRotation = new Quaternion();
@@ -69,7 +78,7 @@ export class KendamaPhysics {
         for (let j = 0; j < 20; j++) vertices.push(r * Math.cos(j * Math.PI / 10), y, r * Math.sin(j * Math.PI / 10));
       }
       createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
-        .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(0.1), this.ken);
+        .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(0), this.ken);
     }
     const crossProfile = measuredProfiles.sarado.map(pair => pair.map(value => value / 1000));
     for (let i = 0; i < crossProfile.length - 1; i++) {
@@ -78,7 +87,7 @@ export class KendamaPhysics {
         for (let j = 0; j < 20; j++) vertices.push(x, DIM.saradoY + r * Math.cos(j * Math.PI / 10), r * Math.sin(j * Math.PI / 10));
       }
       createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
-        .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(0.1), this.ken);
+        .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(0), this.ken);
     }
     this.makeCup(CUP_RIM, CUP_NORMAL, DIM.bigCupRadius, DIM.bigCupDepth, cupProfiles['Big Cup'].outer);
     this.makeCup(new Vector3(...DIM.smallCupRim), new Vector3(1, 0, 0), DIM.smallCupRadius, DIM.smallCupDepth, cupProfiles['Small Cup'].outer);
@@ -90,13 +99,13 @@ export class KendamaPhysics {
           DIM.spikeShoulderY + heightMm / 1000, radiusMm / 1000 * Math.sin(i * Math.PI / 12));
       }
     }
-    createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(spikeVertices))!
-      .setMass(0.003).setRestitution(0.08), this.ken);
+    const spikeCollider = createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(spikeVertices))!
+      .setMass(0.003).setRestitution(0), this.ken);
     // Analytic support inside the measured rounded spike tip improves narrow
     // contact robustness without changing the spike's exterior envelope.
-    createMetricCollider(this.world, RAPIER.ColliderDesc.ball(0.00075)
+    const tipCollider = createMetricCollider(this.world, RAPIER.ColliderDesc.ball(0.00075)
       .setTranslation(0, DIM.spikeTipY - 0.00075, 0)
-      .setMass(0).setRestitution(0.08), this.ken);
+      .setMass(0).setRestitution(0), this.ken);
     this.ball = createMetricBody(this.world, RAPIER.RigidBodyDesc.dynamic()
       .enabledTranslations(true, true, false).enabledRotations(false, false, true)
       .setCcdEnabled(true).setCanSleep(false).setLinearDamping(0.045).setAngularDamping(0.12)
@@ -111,6 +120,12 @@ export class KendamaPhysics {
       toPhysicsVector(KEN_ANCHOR), toPhysicsVector(BALL_ANCHOR)), this.ken.raw, this.ball.raw, true);
     createMetricCollider(this.world, RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
       .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
+    this.tamaContact = new TamaContactModel(this.world, this.ball, this.ballColliders, [spikeCollider, tipCollider]);
+    this.ballColliders.push(this.tamaContact.sphere);
+    for (const collider of this.ballColliders) {
+      collider.setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
+      collider.setContactForceEventThreshold(0);
+    }
     this.reset();
   }
 
@@ -158,16 +173,16 @@ export class KendamaPhysics {
       const shape = RAPIER.ColliderDesc.convexHull(vertices);
       if (!shape) throw new Error('Could not build a measured cup collider');
       createMetricCollider(this.world, shape.setMass(0.00936 / pieces.length)
-        .setFriction(0.7).setRestitution(0.08), this.ken);
+        .setFriction(0.7).setRestitution(0), this.ken);
     }
   }
 
-  /** Switch between full 3D play and the accessible fixed-plane practice mode. */
+  /** Active physical contacts, including the analytic exterior and hollow bore. */
   touchingKen(): boolean {
     for (const collider of this.ballColliders) {
       let touching = false;
       this.world.contactPairsWith(collider, other => {
-        if (other.parent()?.handle !== this.ken.handle) return;
+        if (other.parent()?.handle !== this.ken.handle || !collisionGroupsAllowContact(collider, other)) return;
         this.world.contactPair(collider, other, manifold => {
           for (let point = 0; point < manifold.numContacts(); point++) {
             if (manifold.contactDist(point) <= 0.0002 * PHYSICS_UNITS_PER_METER) touching = true;
@@ -179,6 +194,7 @@ export class KendamaPhysics {
     return false;
   }
 
+  /** Switch between full 3D play and the accessible fixed-plane practice mode. */
   setSpatialMode(spatial: boolean) {
     this.spatial = spatial;
     for (const body of [this.ken, this.ball]) {
@@ -206,6 +222,8 @@ export class KendamaPhysics {
 
   /** Stop the tama below the current grip without moving or rotating the ken. */
   resetBall() {
+    this.lastStepHadKenContact = false;
+    this.contactEvents.clear();
     // Align the string attachment above the ball's center so gravity creates no
     // pendulum swing or initial torque. Keep the string at its maximum length.
     const ballRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
@@ -245,26 +263,49 @@ export class KendamaPhysics {
 
   step() {
     this.savePrevious();
+    this.lastStepHadKenContact = false;
     // The player's grip prescribes the ken's pose. Rapier derives its contact
     // velocity from that motion, while impacts and string tension affect only
     // the dynamic ball. An untouched target cannot drift under the ball's load.
-    this.ken.setNextKinematicTranslation(this.target);
     const rotation = this.spatial
       ? new Quaternion().setFromEuler(new Euler(this.targetPitch, this.targetYaw, this.targetAngle, 'YXZ'))
       : new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.targetAngle);
-    this.ken.setNextKinematicRotation(rotation);
-    this.applyAirDrag();
-    this.world.step();
-    this.limitRope();
+    // Resolve fast surface motion in smaller intervals. More solver iterations
+    // alone cannot recover contact normals or anchor arcs skipped in a long step.
+    const ballTravel = (vec(this.ball.linvel()).length() + BALL_RADIUS * vec(this.ball.angvel()).length()) * STEP;
+    const kenTravel = this.previousKen.distanceTo(this.target)
+      + KEN_BOUNDING_RADIUS * this.previousKenRotation.angleTo(rotation);
+    const gravity = Math.hypot(this.world.gravity.x, this.world.gravity.y, this.world.gravity.z) / PHYSICS_UNITS_PER_METER;
+    this.lastSubsteps = Math.max(1, Math.min(MAX_PHYSICS_SUBSTEPS,
+      Math.ceil((ballTravel + kenTravel + 0.5 * gravity * STEP ** 2) / MAX_SURFACE_TRAVEL)));
+    const dt = STEP / this.lastSubsteps;
+    this.world.timestep = dt;
+    for (let step = 1; step <= this.lastSubsteps; step++) {
+      const alpha = step / this.lastSubsteps;
+      this.ken.setNextKinematicTranslation(this.previousKen.clone().lerp(this.target, alpha));
+      this.ken.setNextKinematicRotation(this.previousKenRotation.clone().slerp(rotation, alpha));
+      this.tamaContact.update();
+      this.applyAirDrag(dt);
+      this.world.step(this.contactEvents);
+      this.contactEvents.drainContactForceEvents(event => {
+        if (event.totalForceMagnitude() <= 0) return;
+        const a = this.world.getCollider(event.collider1()).parent()?.handle;
+        const b = this.world.getCollider(event.collider2()).parent()?.handle;
+        if ((a === this.ken.handle && b === this.ball.handle)
+          || (b === this.ken.handle && a === this.ball.handle)) this.lastStepHadKenContact = true;
+      });
+      this.limitRope();
+    }
+    this.world.timestep = STEP;
   }
 
-  private applyAirDrag() {
+  private applyAirDrag(dt: number) {
     const velocity = vec(this.ball.linvel());
     const speed = velocity.length();
     if (speed === 0) return;
     // Integrate quadratic drag analytically for this substep. The impulse always
     // opposes velocity and cannot reverse it or add energy, even after a flick.
-    const drag = BALL_DRAG * speed * STEP;
+    const drag = BALL_DRAG * speed * dt;
     const impulse = velocity.multiplyScalar(-drag / (1 + drag / this.ball.mass()));
     this.ball.applyImpulse(impulse, true);
   }
@@ -314,7 +355,7 @@ export class KendamaPhysics {
     return a.distanceTo(b);
   }
 
-  dispose() { this.world.free(); }
+  dispose() { this.contactEvents.free(); this.world.free(); }
 }
 
 export async function createPhysics() {

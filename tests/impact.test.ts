@@ -34,7 +34,7 @@ for (const direction of [-1, 1]) {
           `Impact clamped the held ken behind its command at tick ${tick}.`);
         assert.ok(actualVelocity.distanceTo(commandVelocity) < 0.0001,
           `Impact changed the prescribed grip velocity at tick ${tick}.`);
-        contact ||= hasKenContact(physics);
+        contact ||= physics.lastStepHadKenContact || hasKenContact(physics);
         const speed = new Vector3().copy(physics.ball.linvel()).length();
         const spin = physics.ball.angvel().z;
         maximumKineticEnergy = Math.max(maximumKineticEnergy,
