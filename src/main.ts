@@ -14,16 +14,14 @@ async function main() {
   const clearStatus = () => { status.textContent = ''; };
   new GripInput(app, physics, (x, y) => scene.pointerToWorld(x, y), clearStatus);
   const cancelDemo = () => { demoTick = -1; clearStatus(); };
-  const resetBallButton = document.querySelector<HTMLButtonElement>('#reset-ball')!;
-  resetBallButton.disabled = false;
-  resetBallButton.addEventListener('click', () => {
-    cancelDemo();
-    physics.resetBall();
-  });
   app.addEventListener('pointerdown', cancelDemo);
   app.addEventListener('wheel', cancelDemo);
   window.addEventListener('keydown', event => {
     if (event.code === 'KeyR') cancelDemo();
+    if (event.code === 'KeyB' && !event.repeat) {
+      cancelDemo();
+      physics.resetBall();
+    }
     if (event.code === 'KeyD' && !event.repeat) {
       physics.reset();
       demoTick = 0;

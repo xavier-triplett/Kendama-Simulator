@@ -18,7 +18,7 @@ Open the localhost URL printed by Vite. `npm run build` checks TypeScript and bu
 
 - **Drag anywhere** to move the ken. Grabbing preserves the pointer offset; the handle follows your grip and stays fixed whenever you stop moving it. Lift and lower it to pull the tama upward, then cushion its landing.
 - **Shift + drag horizontally**, or **scroll**, to rotate the ken in the screen plane. The big cup is on the left and opens outward: rotate the handle clockwise by roughly 90 degrees to face that cup upward.
-- **Reset ball** stops the ball below your current ken position without changing the grip or angle. It also stops the demo.
+- **B** stops the ball below your current ken position without changing the grip or angle. It also stops the demo.
 - **R** resets the toy with the ball hanging motionless directly below the ken, ready for your next move.
 - **D** replays a physical toss and cup landing using recorded grip targets from the same stationary reset pose. The ball moves entirely through the normal simulation. Drag to take over at any time.
 
