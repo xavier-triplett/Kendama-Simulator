@@ -83,7 +83,7 @@ export class CupSequence {
     }
     const progress = Math.max(0, Math.min(1, (this.tick - 53) / 24));
     const depth = this.physics.spatial ? (KEN_ANCHOR.z - BALL_ANCHOR.z) * progress : 0;
-    this.grip.target.set(x, y, depth);
+    this.grip.target.set(x, y + (this.physics.resetHeight - 0.45), depth);
     this.grip.targetAngle = roll;
   }
 }

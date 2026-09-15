@@ -15,7 +15,7 @@ async function main() {
   const pace = document.querySelector<HTMLElement>('#pace')!;
   const device = document.querySelector<HTMLElement>('#device')!;
   const soundLabel = document.querySelector<HTMLElement>('#sound')!;
-  const physics = await createPhysics();
+  const physics = await createPhysics(0.45 + 0.9144); // Raise the starting grip by three feet.
   physics.setSpatialMode(true);
   const scene = await KendamaScene.create(app);
   const audio = new ImpactAudio();
@@ -141,7 +141,7 @@ async function main() {
         } else {
           const target = physics.spatial ? SPATIAL_SPIKE_DEMO[demoTick++] : SPIKE_DEMO[demoTick++];
           if (target) {
-            physics.target.set(target[0], target[1], physics.spatial ? target[2] : 0);
+            physics.target.set(target[0], target[1] + (physics.resetHeight - 0.45), physics.spatial ? target[2] : 0);
             physics.targetAngle = physics.spatial ? target[3]! : target[2];
           } else {
             cancelDemo();

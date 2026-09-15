@@ -52,7 +52,7 @@ export class KendamaPhysics {
   private previousBallRotation = new Quaternion();
   private previousKenRotation = new Quaternion();
 
-  constructor() {
+  constructor(readonly resetHeight = 0.45) {
     this.world = new RAPIER.World(toPhysicsVector({ x: 0, y: -9.81, z: 0 }));
     this.world.lengthUnit = PHYSICS_UNITS_PER_METER;
     this.world.timestep = STEP;
@@ -69,7 +69,7 @@ export class KendamaPhysics {
     // accumulated error otherwise becomes an artificial catch-up velocity.
     // Continuous collision detection remains enabled on the dynamic ball.
     this.ken = createMetricBody(this.world, RAPIER.RigidBodyDesc.kinematicPositionBased()
-      .setTranslation(0, 0.45, 0).setCcdEnabled(false).setCanSleep(false)
+      .setTranslation(0, resetHeight, 0).setCcdEnabled(false).setCanSleep(false)
       .enabledTranslations(true, true, false)
       .enabledRotations(false, false, true));
     // Convex rings follow the turned handle instead of filling the flared shape
@@ -210,7 +210,7 @@ export class KendamaPhysics {
   }
 
   reset() {
-    this.target.set(0, 0.45, 0);
+    this.target.set(0, this.resetHeight, 0);
     this.targetAngle = this.targetPitch = this.targetYaw = 0;
     const kenPosition = this.target.clone();
     this.ken.setTranslation(kenPosition, true);
@@ -407,7 +407,7 @@ export class KendamaPhysics {
   dispose() { this.contactEvents.free(); this.world.free(); }
 }
 
-export async function createPhysics() {
+export async function createPhysics(resetHeight = 0.45) {
   await RAPIER.init();
-  return new KendamaPhysics();
+  return new KendamaPhysics(resetHeight);
 }

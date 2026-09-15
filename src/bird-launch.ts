@@ -17,6 +17,6 @@ export function commandBirdLaunch(tick: number, physics: KendamaPhysics, grip: G
     x = 0.020; y = 0.35; angle = -0.3;
   }
   const depth = physics.spatial ? (KEN_ANCHOR.z - BALL_ANCHOR.z) * progress : 0;
-  grip.target.set(x, y, depth);
+  grip.target.set(x, y + (physics.resetHeight - 0.45), depth);
   grip.targetAngle = angle;
 }
