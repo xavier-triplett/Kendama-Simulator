@@ -29,6 +29,7 @@ The game opens in **Free 3D**. **V** switches between full depth/rotation and **
 | Reset ball only | B | A / bottom face button |
 | Reset all | R | B / right face button |
 | Spike demo | T | X / left face button |
+| Cup sequence: Big → Small → Base → Spike | F | — |
 | Ball color | C | Y / top face button |
 | Change mode | V | View / Select |
 | Practice speed | 1: 50%, 2: 75%, 3: real time | Menu / Start cycles speed |
@@ -40,7 +41,9 @@ Keep your left hand on WASD and your right hand on the arrows. Hold Shift to cha
 
 Horizontal movement, lift, and depth have no fixed travel limit. The camera follows the ken between drags, with the grid and shadows following the view across the 100 m floor. The lower grip reach remains 12 cm; Plane Practice keeps depth fixed.
 
-**B** stops the ball below the current ken without changing its pose. **R** restores the stationary hanging start. **T** replays a physical toss and spike landing in the current mode, using only prescribed grip targets. The 3D path moves the ken through a fixed clearance arc and beneath the ball at its hanging depth; all ball movement and orientation come from physics. Move to take over. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
+**B** stops the ball below the current ken without changing its pose. **R** restores the stationary hanging start. **T** replays a physical toss and spike landing in the current mode, using only prescribed grip targets. The 3D path moves the ken through a fixed clearance arc and beneath the ball at its hanging depth; all ball movement and orientation come from physics.
+
+**F** starts **Big cup → Small cup → Base cup → Spike** in either mode. The eight-second sequence resets once at the start, then uses uninterrupted physical tosses with a pause at each catch. It aims the receiving ken beneath the airborne ball through the normal hand smoother and holds the hand still after contact. It never places or steers the ball directly. Move to take over either demonstration. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
 
 Balance and cushion the ball using the cup's contact surface. Tilt or withdraw the support and it falls freely. There is no attachment, snapping, release control, or catch state. The white band around the hole helps read its orientation. The help panel is display-only; every action uses a quick key or controller input.
 
@@ -99,6 +102,8 @@ The older hand-modeled approximation has been removed.
 - `tests/impact.test.ts`, `tests/spatial.test.ts`, and `tests/spatial-demo.test.ts`: moving-ken impact energy, exact grip poses, free 3D motion, physical catches, release, and rope bounds.
 - `tests/controller.test.ts`, `tests/grip-limits.test.ts`, and `tests/input.test.ts`: dead zones, physical grip speed, subtle movement, input release, focus, and demo takeover.
 - `src/spike-demo.ts`: reproducible grip-only toss and spike sequence.
+- `src/cup-sequence.ts`, `src/cup-transfer.ts`, `src/base-spike-transfer.ts`: F-key sequence, cup-to-cup tosses, and the final spike transfer using normal grip commands.
+- `tests/cup-sequence.test.ts`: all four named catches, airborne transfers, player motion limits, repeated playback, and free separation in both modes.
 - `tests/physics.test.ts`: slack/tension, momentum, repeated flicks, replay determinism, natural cup support and separation, and reset.
 
-Free 3D permits translation and rotation on every axis. Plane Practice constrains both bodies to XY translation and Z rotation, so beginners can align catches without hidden depth drift. Touch shares the drag path; full orientation and depth controls are designed for desktop and controllers. No automatic ball aiming is applied. The optional demonstration is a fixed sequence of grip targets using the normal physical simulation. Reset restores the toy after a missed catch.
+Free 3D permits translation and rotation on every axis. Plane Practice constrains both bodies to XY translation and Z rotation, so beginners can align catches without hidden depth drift. Touch shares the drag path; full orientation and depth controls are designed for desktop and controllers. No automatic ball aiming is applied. The optional demonstrations move the ken using the normal physical simulation. Reset restores the toy after a missed catch.

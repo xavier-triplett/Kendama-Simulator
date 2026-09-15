@@ -5,6 +5,7 @@ import { GripInput } from './input';
 import { ImpactAudio } from './impact-audio';
 import { SPIKE_DEMO, SPATIAL_SPIKE_DEMO } from './spike-demo';
 import { FrameProfile } from './frame-profile';
+import { CupSequence } from './cup-sequence';
 
 async function main() {
   const app = document.querySelector<HTMLElement>('#app')!;
@@ -20,6 +21,7 @@ async function main() {
   const profile = new URLSearchParams(location.search).has('profile') ? new FrameProfile() : null;
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
+  let cupSequence: CupSequence | null = null;
   let timeScale = 1;
   let muted = false;
   let colorIndex = 0;
@@ -31,7 +33,7 @@ async function main() {
     soundLabel.textContent = muted ? 'Sound off' : 'Sound on';
   };
   const cancelDemo = () => {
-    if (demoTick >= 0) { demoTick = -1; input.sync(); clearStatus(); }
+    if (demoTick >= 0) { demoTick = -1; cupSequence = null; input.sync(); clearStatus(); }
   };
   const input = new GripInput(app, physics, (x, y, depth) => scene.pointerToWorld(x, y, depth),
     () => { cancelDemo(); scene.resetRope(); clearStatus(); }, () => { cancelDemo(); audio.unlock(); });
@@ -51,18 +53,20 @@ async function main() {
   };
   const changeMode = () => {
     cancelDemo();
+    clearStatus();
     physics.setSpatialMode(!physics.spatial);
     input.stop();
     scene.resetRope();
     updateHud();
   };
-  const startDemo = () => {
+  const startDemo = (sequence = false) => {
     physics.reset();
     input.stop();
     scene.resetRope();
     demoTick = 0;
+    cupSequence = sequence ? new CupSequence(physics) : null;
     updateHud();
-    status.textContent = 'Spike demo · move to take over';
+    status.textContent = sequence ? 'Cup sequence · Big cup · move to take over' : 'Spike demo · move to take over';
   };
   const cycleColor = () => scene.setBallColor(colors[++colorIndex % colors.length]);
   window.addEventListener('keydown', event => {
@@ -70,6 +74,7 @@ async function main() {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.code === 'KeyB') resetBall();
     if (event.code === 'KeyT') startDemo();
+    if (event.code === 'KeyF') startDemo(true);
     if (event.code === 'KeyV') changeMode();
     if (event.code === 'KeyC') cycleColor();
     if (event.code === 'KeyH') document.body.classList.toggle('hide-help');
@@ -116,13 +121,24 @@ async function main() {
     while (accumulator >= STEP) {
       if (demoTick < 0) input.step(STEP);
       if (demoTick >= 0) {
-        const target = physics.spatial ? SPATIAL_SPIKE_DEMO[demoTick++] : SPIKE_DEMO[demoTick++];
-        if (target) {
-          physics.target.set(target[0], target[1], physics.spatial ? target[2] : 0);
-          physics.targetAngle = physics.spatial ? target[3]! : target[2];
+        if (cupSequence) {
+          cupSequence.advance();
+          const label = `Cup sequence · ${cupSequence.label} · move to take over`;
+          if (status.textContent !== label) status.textContent = label;
+          if (cupSequence.finished || cupSequence.failed) {
+            const failed = cupSequence.failed;
+            cancelDemo();
+            status.textContent = failed ? 'Missed the catch · F to retry' : 'Sequence complete · your turn';
+          }
         } else {
-          cancelDemo();
-          status.textContent = 'Your turn · B to reset the ball';
+          const target = physics.spatial ? SPATIAL_SPIKE_DEMO[demoTick++] : SPIKE_DEMO[demoTick++];
+          if (target) {
+            physics.target.set(target[0], target[1], physics.spatial ? target[2] : 0);
+            physics.targetAngle = physics.spatial ? target[3]! : target[2];
+          } else {
+            cancelDemo();
+            status.textContent = 'Your turn · B to reset the ball';
+          }
         }
       }
       physics.step();
