@@ -72,7 +72,7 @@ export class GripInput {
         this.motion.targetAngle = this.startAngle - (event.clientX - this.startX) * 0.008;
       } else {
         this.motion.target.copy(this.lastPointer).add(this.offset);
-        this.clampTarget();
+        this.constrainTarget();
       }
     });
     element.addEventListener('pointerup', this.endPointer);
@@ -106,10 +106,11 @@ export class GripInput {
     });
   }
 
-  private clampTarget() {
-    this.motion.target.x = Math.max(-0.65, Math.min(0.65, this.motion.target.x));
-    this.motion.target.y = Math.max(0.12, Math.min(0.95, this.motion.target.y));
-    this.motion.target.z = this.physics.spatial ? Math.max(-0.45, Math.min(0.45, this.motion.target.z)) : 0;
+  private constrainTarget() {
+    // The camera follows the grip, so horizontal travel, lift, and depth need
+    // no world-space play box. Keep the existing lower reach and practice plane.
+    this.motion.target.y = Math.max(0.12, this.motion.target.y);
+    if (!this.physics.spatial) this.motion.target.z = 0;
   }
 
   /** Forget queued movement after reset/demo, preserving the current grip. */
@@ -168,7 +169,7 @@ export class GripInput {
       if (axes[axis]) this.motion[target] = this.motion[value] + axes[axis] * 3.2 * (dt + 0.04);
       else if (this.previousAxes[axis]) this.motion.stopRotation(axis);
     }
-    if (active) this.clampTarget();
+    if (active) this.constrainTarget();
     this.previousAxes = axes;
     if (!this.moving) return;
     this.motion.advance(dt);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadAuthenticModel } from './authentic-model';
-import { KEN_ANCHOR, BALL_ANCHOR, ROPE_LENGTH, BALL_RADIUS } from './physics';
+import { KEN_ANCHOR, BALL_ANCHOR, ROPE_LENGTH, BALL_RADIUS, FLOOR_SIZE, FLOOR_Y } from './physics';
 import { RopeVisual } from './rope-visual';
 
 type Position = { x: number; y: number; z: number };
@@ -28,6 +28,7 @@ export class KendamaScene {
   private readonly releaseCamera = () => { this.cameraHeld = false; };
   private readonly ken = new THREE.Group();
   private readonly ball = new THREE.Group();
+  private readonly keyLight = new THREE.DirectionalLight(0xfff3e2, 3.0);
   private readonly raycaster = new THREE.Raycaster();
   private readonly inputPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   private readonly ropeGeometry = new THREE.BufferGeometry();
@@ -69,7 +70,7 @@ export class KendamaScene {
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.01, 20);
 
     this.scene.add(new THREE.HemisphereLight(0xf4f7ff, 0x77716b, 1.75));
-    const key = new THREE.DirectionalLight(0xfff3e2, 3.0);
+    const key = this.keyLight;
     key.position.set(-1.6, 3.5, 1.8);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -104,16 +105,16 @@ export class KendamaScene {
         }
       `).replace('#include <color_fragment>', `
         #include <color_fragment>
-        float floorDistance = length(vFloorGrid);
+        float floorDistance = length(vec2(vFloorGrid.x, -vFloorGrid.y) - cameraPosition.xz);
         float minorLine = floorGridLine(vFloorGrid, 0.1) * (1.0 - smoothstep(1.5, 4.0, floorDistance));
         float majorLine = floorGridLine(vFloorGrid, 0.5) * (1.0 - smoothstep(3.0, 7.0, floorDistance));
         diffuseColor.rgb *= 1.0 - max(minorLine * 0.14, majorLine * 0.30);
       `);
     };
     floorMaterial.customProgramCacheKey = () => 'kendama-floor-grid-v1';
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), floorMaterial);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE), floorMaterial);
     floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.32;
+    floor.position.y = FLOOR_Y;
     floor.receiveShadow = true;
     this.scene.add(floor);
 
@@ -265,6 +266,9 @@ export class KendamaScene {
     this.ken.quaternion.copy(kenRotation);
     this.ball.position.copy(ballPosition);
     this.ball.quaternion.copy(ballRotation);
+    // Keep the shadow volume with the toy as the player travels across the floor.
+    this.keyLight.position.set(kenPosition.x - 1.6, kenPosition.y + 3.05, kenPosition.z + 1.8);
+    this.keyLight.target.position.set(kenPosition.x, kenPosition.y - 0.2, kenPosition.z);
     this.updateRope(deltaSeconds);
     this.frameCamera(deltaSeconds);
     this.renderer.render(this.scene, this.camera);

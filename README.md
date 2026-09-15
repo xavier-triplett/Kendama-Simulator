@@ -38,6 +38,8 @@ Controller labels use the standard Xbox layout; equivalent face-button positions
 
 Keep your left hand on WASD and your right hand on the arrows. Hold Shift to change W / S from lift to depth and ← / → from roll to yaw; A / D and ↑ / ↓ keep their usual axes. Release Shift to return immediately. Depth, pitch, and yaw are available in Free 3D.
 
+Horizontal movement, lift, and depth have no fixed travel limit. The camera follows the ken between drags, with the grid and shadows following the view across the 100 m floor. The lower grip reach remains 12 cm; Plane Practice keeps depth fixed.
+
 **B** stops the ball below the current ken without changing its pose. **R** restores the stationary hanging start. **T** replays a physical toss and spike landing in the current mode, using only prescribed grip targets. The 3D path moves the ken through a fixed clearance arc and beneath the ball at its hanging depth; all ball movement and orientation come from physics. Move to take over. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
 
 Balance and cushion the ball using the cup's contact surface. Tilt or withdraw the support and it falls freely. There is no attachment, snapping, release control, or catch state. The white band around the hole helps read its orientation. The help panel is display-only; every action uses a quick key or controller input.

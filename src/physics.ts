@@ -15,6 +15,7 @@ const KEN_BOUNDING_RADIUS = 0.105;
 export const ROPE_LENGTH = 0.4;
 export const BALL_RADIUS = DIM.ballRadius;
 export const FLOOR_Y = -0.32;
+export const FLOOR_SIZE = 100;
 export const KEN_ANCHOR = new Vector3(0, 0.0177681732, -0.00834);
 export const BALL_ANCHOR = new Vector3(0.00010475, 0.02959385, 0.00000020);
 // Subcritical sphere drag approximation: F = 1/2 rho Cd A speed^2.
@@ -119,7 +120,7 @@ export class KendamaPhysics {
     this.ball.recomputeMassPropertiesFromColliders();
     this.world.createImpulseJoint(RAPIER.JointData.rope(ROPE_LENGTH * PHYSICS_UNITS_PER_METER,
       toPhysicsVector(KEN_ANCHOR), toPhysicsVector(BALL_ANCHOR)), this.ken.raw, this.ball.raw, true);
-    createMetricCollider(this.world, RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
+    createMetricCollider(this.world, RAPIER.ColliderDesc.cuboid(FLOOR_SIZE / 2, 0.05, FLOOR_SIZE / 2)
       .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
     this.tamaContact = new TamaContactModel(this.world, this.ball, this.ballColliders, [spikeCollider, tipCollider]);
     this.translationFrame = new TranslationFrame(this.world, this.ken, this.ball,
