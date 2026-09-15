@@ -6,6 +6,7 @@ import cupProfiles from './cup-profiles.json';
 import { createTamaColliders } from './tama-collider';
 import { collisionGroupsAllowContact, TamaContactModel } from './tama-contact';
 import { MetricBody, createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER, toPhysicsVector } from './physics-units';
+import { TranslationFrame } from './translation-frame';
 
 export const STEP = 1 / 120;
 export const MAX_PHYSICS_SUBSTEPS = 16;
@@ -44,6 +45,7 @@ export class KendamaPhysics {
   lastStepHadKenContact = false;
   private readonly contactEvents = new RAPIER.EventQueue(true);
   private readonly tamaContact: TamaContactModel;
+  private readonly translationFrame: TranslationFrame;
   private previousBall = new Vector3();
   private previousKen = new Vector3();
   private previousBallRotation = new Quaternion();
@@ -120,6 +122,8 @@ export class KendamaPhysics {
     createMetricCollider(this.world, RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
       .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
     this.tamaContact = new TamaContactModel(this.world, this.ball, this.ballColliders, [spikeCollider, tipCollider]);
+    this.translationFrame = new TranslationFrame(this.world, this.ken, this.ball,
+      { kenRadius: KEN_BOUNDING_RADIUS, ballRadius: BALL_RADIUS, floorY: FLOOR_Y });
     this.ballCollider = this.tamaContact.sphere;
     this.ballColliders.push(this.tamaContact.sphere);
     for (const collider of this.ballColliders) {
@@ -282,9 +286,14 @@ export class KendamaPhysics {
       <= KEN_BOUNDING_RADIUS + BALL_RADIUS + gravityTravel + 0.003;
     const nearbyFloor = this.previousBall.y - BALL_RADIUS + Math.min(0, ballDisplacement.y) - gravityTravel
       <= FLOOR_Y + 0.003;
+    // When the complete tick can use the translating frame, shared linear
+    // motion does not sweep the bore against the spike. Keep the same 2 mm
+    // bound for relative translation and both bodies' angular surface motion.
+    const translated = nearbyKen && this.translationFrame.canTranslate(STEP, this.target, rotation);
     const contactTravel = nearbyKen || nearbyFloor
-      ? ballDisplacement.length() + BALL_RADIUS * spin.length() * STEP
-        + kenDisplacement.length() + KEN_BOUNDING_RADIUS * kenTurn + gravityTravel
+      ? (translated ? ballDisplacement.clone().sub(kenDisplacement).length()
+        : ballDisplacement.length() + kenDisplacement.length())
+        + BALL_RADIUS * spin.length() * STEP + KEN_BOUNDING_RADIUS * kenTurn + gravityTravel
       : 0;
 
     const ballArm = BALL_ANCHOR.clone().applyQuaternion(this.previousBallRotation);
@@ -325,7 +334,7 @@ export class KendamaPhysics {
       this.ken.setNextKinematicRotation(this.previousKenRotation.clone().slerp(rotation, alpha));
       this.tamaContact.update();
       this.applyAirDrag(dt);
-      this.world.step(this.contactEvents);
+      this.translationFrame.step(this.contactEvents);
       this.contactEvents.drainContactForceEvents(event => {
         if (event.totalForceMagnitude() <= 0) return;
         const a = this.world.getCollider(event.collider1()).parent()?.handle;

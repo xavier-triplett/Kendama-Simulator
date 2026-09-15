@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { Quaternion, Vector3 } from 'three';
+import { Box3, Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import measured from './tama-profile.json';
 import { createMetricCollider, PHYSICS_UNITS_PER_METER as SCALE, type MetricBody } from './physics-units';
@@ -8,10 +8,10 @@ const PROFILE = measured.bore.map(([y, radius]) => [y / 1000, radius / 1000]);
 const LIP_MARGIN = 0.0003;
 // Opposing membership/filter masks select exactly one representation of each
 // ball/surface contact. Native groups also apply during Rapier's CCD pass.
-const SMOOTH_BALL = (1 << 16) | 4;
-const DETAILED_BALL = (2 << 16) | 8;
-const SMOOTH_SURFACE = (4 << 16) | 1;
-const DETAILED_SURFACE = (8 << 16) | 2;
+const SMOOTH_SURFACE_MEMBERSHIP = 1 << 13;
+const DETAILED_SURFACE_MEMBERSHIP = 1 << 14;
+const SMOOTH_BALL = (1 << 16) | SMOOTH_SURFACE_MEMBERSHIP;
+const SMOOTH_SURFACE = (SMOOTH_SURFACE_MEMBERSHIP << 16) | 1;
 
 type Surface = {
   collider: RAPIER.Collider | null;
@@ -81,13 +81,17 @@ export class TamaContactModel {
   private readonly bodies: SurfaceBody[] = [];
   private readonly inverse = new Quaternion();
   private readonly position = new Vector3();
+  private readonly nativePosition = new Vector3();
   private readonly exteriorPoint = new Vector3();
   private readonly surfacePoint = new Vector3();
   private readonly bodyPoint = new Vector3();
   private readonly bodyInverse = new Quaternion();
   private readonly nearest = new Vector3();
-  private readonly detailDescriptors: RAPIER.ColliderDesc[];
-  private detailsEnabled = true;
+  private readonly details: Surface[];
+  private readonly neededDetails: Uint8Array;
+  private readonly detailBounds = new Box3();
+  private readonly corner = new Vector3();
+  private readonly relativeSweep = new Vector3();
 
   constructor(private readonly world: RAPIER.World, private readonly ball: MetricBody,
     private readonly liveColliders: RAPIER.Collider[], boreSensitive: readonly RAPIER.Collider[]) {
@@ -95,18 +99,22 @@ export class TamaContactModel {
     this.sphere = createMetricCollider(world, RAPIER.ColliderDesc.ball(DIM.ballRadius)
       .setDensity(0).setFriction(0.65).setRestitution(0)
       .setCollisionGroups(SMOOTH_BALL), ball);
-    this.detailDescriptors = liveColliders.map(piece => {
-      piece.setCollisionGroups(DETAILED_BALL);
-      const position = piece.translationWrtParent()!;
-      return new RAPIER.ColliderDesc(piece.shape)
-        .setTranslation(position.x, position.y, position.z)
-        .setRotation(piece.rotationWrtParent()!)
-        .setDensity(0).setFriction(piece.friction()).setRestitution(piece.restitution())
-        .setFrictionCombineRule(piece.frictionCombineRule())
-        .setRestitutionCombineRule(piece.restitutionCombineRule())
-        .setContactSkin(piece.contactSkin()).setCollisionGroups(DETAILED_BALL)
+    this.details = liveColliders.map(piece => {
+      const detail = surfaceBounds(piece, false);
+      // Twelve angular sectors fit in native interaction groups. A surface
+      // only asks Rapier to test the sectors its swept enclosure can reach.
+      const angle = Math.atan2(detail.minimum.z + detail.maximum.z,
+        detail.minimum.x + detail.maximum.x);
+      const sector = Math.min(11, Math.floor(((angle + Math.PI * 2) % (Math.PI * 2)) * 6 / Math.PI));
+      const membership = 1 << (sector + 1);
+      detail.group = (membership << 16) | DETAILED_SURFACE_MEMBERSHIP;
+      piece.setCollisionGroups(detail.group);
+      detail.descriptor
+        .setCollisionGroups(detail.group)
         .setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(0);
+      return detail;
     });
+    this.neededDetails = new Uint8Array(this.details.length);
     const bodies = new Map<number | undefined, SurfaceBody>();
     world.colliders.forEach(collider => {
       const body = collider.parent();
@@ -143,15 +151,22 @@ export class TamaContactModel {
     this.world.propagateModifiedBodyPositionsToColliders();
     this.inverse.copy(this.ball.rotation()).invert();
     this.position.copy(this.ball.translation());
+    this.nativePosition.copy(this.position).multiplyScalar(SCALE);
     const velocity = this.ball.linvel(), spin = this.ball.angvel();
+    const ballAngularTravel = DIM.ballRadius * Math.hypot(spin.x, spin.y, spin.z) * this.world.timestep;
+    const gravityTravel = 0.5 * Math.hypot(this.world.gravity.x, this.world.gravity.y, this.world.gravity.z)
+      / SCALE * this.world.timestep ** 2;
     const ballTravel = (Math.hypot(velocity.x, velocity.y, velocity.z)
       + DIM.ballRadius * Math.hypot(spin.x, spin.y, spin.z)) * this.world.timestep;
-    let needsDetails = false;
+    this.neededDetails.fill(0);
     for (const entry of this.bodies) {
-      this.bodyPoint.copy(this.position).multiplyScalar(SCALE);
+      this.bodyPoint.copy(this.nativePosition);
+      const bodyPosition = entry.body?.translation(), bodyRotation = entry.body?.rotation();
       let surfaceTravel = 0;
-      if (entry.body) {
-        const position = entry.body.translation(), rotation = entry.body.rotation();
+      this.relativeSweep.set(-velocity.x, -velocity.y, -velocity.z).multiplyScalar(this.world.timestep);
+      let surfaceAngularTravel = 0;
+      if (entry.body && bodyPosition && bodyRotation) {
+        const position = bodyPosition, rotation = bodyRotation;
         this.bodyInverse.copy(rotation).invert();
         this.bodyPoint.sub(position).applyQuaternion(this.bodyInverse);
         if (entry.body.isKinematic()) {
@@ -159,13 +174,21 @@ export class TamaContactModel {
           const nextRotation = entry.body.nextRotation();
           const rotationDot = Math.min(1, Math.abs(rotation.x * nextRotation.x + rotation.y * nextRotation.y
             + rotation.z * nextRotation.z + rotation.w * nextRotation.w));
+          surfaceAngularTravel = 2 * Math.acos(rotationDot) * entry.radius / SCALE;
           surfaceTravel = Math.hypot(next.x - position.x, next.y - position.y, next.z - position.z) / SCALE
-            + 2 * Math.acos(rotationDot) * entry.radius / SCALE;
+            + surfaceAngularTravel;
+          this.relativeSweep.x += (next.x - position.x) / SCALE;
+          this.relativeSweep.y += (next.y - position.y) / SCALE;
+          this.relativeSweep.z += (next.z - position.z) / SCALE;
         }
       }
       // Include the next substep's swept motion, so CCD never reaches a nearby
       // opening before its accurate collision representation has been selected.
       const prediction = Math.max(0.003, ballTravel + surfaceTravel + 0.001);
+      // Bounds move relative to the ball. Shared translation cannot bring an
+      // absent piece into contact; both angular sweeps and gravity still can.
+      const detailMargin = Math.max(0.003, this.relativeSweep.length() + ballAngularTravel
+        + surfaceAngularTravel + gravityTravel + 0.001);
       const reach = (DIM.ballRadius + prediction) * SCALE;
       for (const surface of entry.surfaces) {
         this.nearest.copy(this.bodyPoint).clamp(surface.minimum, surface.maximum);
@@ -188,28 +211,55 @@ export class TamaContactModel {
         const collider = surface.collider!;
         const detailed = surface.boreSensitive
           || (nearby && !this.usesSmoothExterior(collider, prediction));
-        needsDetails ||= nearby && detailed;
-        const group = detailed ? DETAILED_SURFACE : SMOOTH_SURFACE;
+        let detailFilter = 0;
+        if (nearby && detailed) {
+          const bounds = this.detailBounds;
+          bounds.makeEmpty();
+          // Transform the complete surface enclosure, including every corner.
+          // A contact witness alone would miss the opposite side during a turn.
+          for (let corner = 0; corner < 8; corner++) {
+            this.corner.set(corner & 1 ? surface.maximum.x : surface.minimum.x,
+              corner & 2 ? surface.maximum.y : surface.minimum.y,
+              corner & 4 ? surface.maximum.z : surface.minimum.z);
+            if (bodyPosition && bodyRotation) this.corner.applyQuaternion(bodyRotation).add(bodyPosition);
+            this.corner.sub(this.nativePosition).applyQuaternion(this.inverse);
+            bounds.expandByPoint(this.corner);
+          }
+          bounds.expandByScalar(detailMargin * SCALE);
+          for (let index = 0; index < this.details.length; index++) {
+            const detail = this.details[index];
+            if (bounds.max.x >= detail.minimum.x && bounds.min.x <= detail.maximum.x
+              && bounds.max.y >= detail.minimum.y && bounds.min.y <= detail.maximum.y
+              && bounds.max.z >= detail.minimum.z && bounds.min.z <= detail.maximum.z) {
+              this.neededDetails[index] = 1;
+              detailFilter |= detail.group >>> 16;
+            }
+          }
+        }
+        const group = detailed ? (DETAILED_SURFACE_MEMBERSHIP << 16) | detailFilter : SMOOTH_SURFACE;
         if (surface.group === group) continue;
         collider.setCollisionGroups(group);
         surface.group = group;
       }
     }
-    if (needsDetails !== this.detailsEnabled) {
-      if (needsDetails) {
-        const pieces = this.detailDescriptors.map(descriptor => this.world.createCollider(descriptor, this.ball.raw));
-        this.liveColliders.splice(0, this.liveColliders.length, ...pieces, this.sphere);
-      } else {
-        // Disabled colliders still carry substantial native update overhead in
-        // this Rapier build. Remove absent shapes, retaining their exact cached
-        // descriptors so the measured bore returns before a possible contact.
-        for (const collider of this.liveColliders) {
-          if (collider !== this.sphere) this.world.removeCollider(collider, false);
-        }
-        this.liveColliders.splice(0, this.liveColliders.length, this.sphere);
+    let piecesChanged = false;
+    for (let index = 0; index < this.details.length; index++) {
+      const detail = this.details[index];
+      const needed = Boolean(this.neededDetails[index]);
+      if (needed === Boolean(detail.collider)) continue;
+      if (needed) detail.collider = this.world.createCollider(detail.descriptor, this.ball.raw);
+      else {
+        this.world.removeCollider(detail.collider!, false);
+        detail.collider = null;
       }
+      piecesChanged = true;
+    }
+    if (piecesChanged) {
+      // Native disabled shapes still cost work. Pool exact pieces individually;
+      // the upper shell need not participate in an impact deep in the bore.
+      const pieces = this.details.flatMap(detail => detail.collider ? [detail.collider] : []);
+      this.liveColliders.splice(0, this.liveColliders.length, ...pieces, this.sphere);
       this.ball.recomputeMassPropertiesFromColliders();
-      this.detailsEnabled = needsDetails;
     }
   }
 
