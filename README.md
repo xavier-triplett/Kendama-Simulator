@@ -38,8 +38,9 @@ The older hand-modeled approximation has been removed.
 - The simulation runs at **120 Hz** with 12 solver iterations and CCD on both bodies. Rendering interpolates completed steps; frame stalls are capped at 100 ms, and hidden tabs discard their time backlog.
 - Mouse and wheel input are smoothed at the 120 Hz physics rate before moving the ken. This prevents pixel-sized input steps from becoming repeated acceleration spikes during slow movement. The short response settles precisely at the requested pose and does not react to ball forces. The demo already supplies continuous, per-step grip commands.
 - The ken is a position-controlled kinematic body: the player prescribes its translation and rotation. Rapier computes its movement velocity for collisions and string tension. The ball cannot push or pull it away from that pose; the ball stays dynamic and receives all contact and string responses.
-- A **0.4 m unilateral rope** joins off-center local anchors and allows slack. After each solver step, a correction to the ball position removes numerical overextension. Interpolated render poses enforce the same maximum without shifting the held ken. No spring stretches the string. The rendered string approximates a hanging curve with the same length; it has no collision or wrapping of its own.
+- A **0.4 m unilateral rope** joins off-center local anchors and allows slack. After each solver step, a correction to the ball position removes numerical overextension. Interpolated render poses enforce the same maximum without shifting the held ken. No spring stretches the string. The visible string uses a persistent 24-segment chain with gravity, inertia, damping, and a floor constraint. Its anchors stay attached and its displayed length stays within 40 cm; finite solver iterations can shorten it by about 2.3 mm in the stress test. This visual chain does not apply forces to the ball or wrap around the ball and ken.
 - Cups are hollow assemblies of convex wedge colliders; the handle uses convex rings measured from the source meshes. The optimized compound uses 198 colliders. The largest angular chord approximation is about 0.82 mm; bowl axial slices introduce up to about 0.55 mm deviation. Rendered geometry retains the original source triangles. A single convex hull would incorrectly fill the cups.
+- Air resistance uses the [quadratic drag equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-equation/) with the ball's cross-sectional area, air density 1.225 kg/m3, and an approximate sphere drag coefficient of 0.47. The integrated drag impulse always removes kinetic energy and cannot reverse velocity. Small linear and angular damping remain for residual losses; these values are approximations, not measurements of this particular toy.
 - The ball remains a dynamic rigid body at all times. Cup, shaft, and spike contacts use normal collision response, friction, and restitution. Contact never changes its pose or velocity through a catch rule, disables collisions, or creates an attachment joint. The rope is the only joint between the two bodies.
 - The rendered tama has the original hole geometry, while its collider is currently a sphere. The spike collides with that sphere; physical insertion into the hole is not yet represented.
 
@@ -47,7 +48,9 @@ The older hand-modeled approximation has been removed.
 
 - `src/physics.ts`: rigid bodies, colliders, grip, and rope.
 - `src/input.ts`: Pointer Events input, rotation, and reset.
-- `src/scene.ts`: lighting, string, fixed front camera, rendering.
+- `src/scene.ts`: lighting, fixed front camera, rendering.
+- `src/rope-visual.ts`: persistent visual string simulation.
+- `tests/energy.test.ts` and `tests/rope-visual.test.ts`: energy decay, pendulum timing, string continuity, length, and settling.
 - `src/authentic-model.ts` and `src/assembly.ts`: original STL loading and measured assembly.
 - `tests/playability.test.ts`: fixed rope length, plane constraints, solid shaft collision, and a handle-only landing replay.
 - `src/main.ts`: fixed-step loop and minimal feedback.

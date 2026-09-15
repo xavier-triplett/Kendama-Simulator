@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Quaternion, Vector3 } from 'three';
+import { GripMotion } from '../src/grip-motion';
+import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics, type KendamaPhysics } from '../src/physics';
+
+function mechanicalEnergy(physics: KendamaPhysics) {
+  const mass = physics.ball.mass();
+  const velocity = physics.ball.linvel();
+  // Only Z rotation is enabled, and the spherical collider has isotropic inertia.
+  const inertia = physics.ball.principalInertia().z;
+  return mass * 9.81 * physics.ball.translation().y
+    + 0.5 * mass * (velocity.x ** 2 + velocity.y ** 2)
+    + 0.5 * inertia * physics.ball.angvel().z ** 2;
+}
+
+test('erratic grip movement followed by a stationary grip cannot create ball energy', async () => {
+  const physics = await createPhysics();
+  const grip = new GripMotion();
+  grip.reset(physics.target, physics.targetAngle);
+  try {
+    // Discrete irregular pointer events exercise the same reconstruction used by play.
+    for (let tick = 0; tick < 720; tick++) {
+      if (tick < 600) {
+        const event = Math.floor(tick / 11);
+        grip.target.set(0.23 * Math.sin(event * 2.41), 0.45 + 0.23 * Math.cos(event * 1.17), 0);
+        grip.targetAngle = 0.6 * Math.sin(event * 0.83);
+      } else {
+        grip.target.set(0, 0.45, 0);
+        grip.targetAngle = 0;
+      }
+      grip.advance(STEP);
+      physics.target.copy(grip.position);
+      physics.targetAngle = grip.angle;
+      physics.step();
+    }
+    assert.equal(grip.position.distanceTo(grip.target), 0, 'The input command must settle before measuring free motion.');
+    const initialEnergy = mechanicalEnergy(physics);
+    let previousEnergy = initialEnergy;
+    for (let tick = 0; tick < 3600; tick++) {
+      physics.step();
+      const energy = mechanicalEnergy(physics);
+      assert.ok(Number.isFinite(energy));
+      assert.ok(energy <= previousEnergy + 1e-6,
+        `Stationary grip added ${energy - previousEnergy} J on tick ${tick}.`);
+      assert.equal(Math.hypot(...Object.values(physics.ken.linvel())), 0);
+      assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
+      previousEnergy = energy;
+    }
+    assert.ok(previousEnergy < initialEnergy, 'Air resistance and impacts must dissipate motion.');
+    assert.equal(physics.world.impulseJoints.len(), 1, 'Dissipation must not attach the ball to the ken.');
+  } finally { physics.dispose(); }
+});
+
+test('free flight air resistance increases faster than speed without reversing momentum', async () => {
+  const deceleration: number[] = [];
+  for (const speed of [1.5, 6]) {
+    const physics = await createPhysics();
+    try {
+      // Stay clear of the ken, floor, and rope limit so only drag changes X momentum.
+      physics.ball.setTranslation({ x: 0.12, y: 0.4, z: 0 }, true);
+      physics.ball.setLinvel({ x: speed, y: 0, z: 0 }, true);
+      physics.step();
+      const after = physics.ball.linvel().x;
+      assert.ok(after > 0 && after < speed);
+      assert.ok(physics.ropeDistance() < 0.3);
+      deceleration.push((speed - after) / STEP);
+    } finally { physics.dispose(); }
+  }
+  assert.ok(deceleration[1] > deceleration[0] * 6,
+    'A fourfold speed increase must produce more than linear aerodynamic deceleration.');
+});
+
+test('a small swing keeps the gravity-driven pendulum period and is not frozen when the grip stops', async () => {
+  const physics = await createPhysics();
+  try {
+    const angle = 0.12;
+    const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
+      angle + Math.atan2(BALL_ANCHOR.x, BALL_ANCHOR.y));
+    const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(rotation);
+    const kenAnchor = KEN_ANCHOR.clone().add(physics.target);
+    const depth = ballAnchor.z - kenAnchor.z;
+    const lengthInPlane = Math.sqrt(ROPE_LENGTH ** 2 - depth ** 2);
+    physics.ball.setRotation(rotation, true);
+    physics.ball.setTranslation(kenAnchor.clone()
+      .add(new Vector3(lengthInPlane * Math.sin(angle), -lengthInPlane * Math.cos(angle), depth))
+      .sub(ballAnchor), true);
+    const centerDistance = lengthInPlane + Math.hypot(BALL_ANCHOR.x, BALL_ANCHOR.y);
+    const expectedPeriod = 2 * Math.PI * Math.sqrt(centerDistance / 9.81);
+    let previousX = physics.ball.translation().x - kenAnchor.x;
+    const crossings: number[] = [];
+    for (let tick = 0; tick < 960; tick++) {
+      physics.step();
+      const x = physics.ball.translation().x - kenAnchor.x;
+      if (x < 0 && previousX >= 0) crossings.push(tick * STEP);
+      previousX = x;
+    }
+    assert.ok(crossings.length >= 5, 'An untouched grip must allow a free swing to continue.');
+    for (let index = 1; index < crossings.length; index++) {
+      assert.ok(Math.abs(crossings[index] - crossings[index - 1] - expectedPeriod) < 0.04,
+        'Low-speed motion must retain the pendulum period set by gravity and tether length.');
+    }
+  } finally { physics.dispose(); }
+});

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { loadAuthenticModel } from './authentic-model';
-import { KEN_ANCHOR, BALL_ANCHOR } from './physics';
+import { KEN_ANCHOR, BALL_ANCHOR, ROPE_LENGTH } from './physics';
+import { RopeVisual } from './rope-visual';
 
 type Position = { x: number; y: number; z: number };
 type Rotation = Position & { w: number };
-const ROPE_LENGTH = 0.4;
-const ROPE_SEGMENTS = 48;
+const ROPE_SEGMENTS = 24;
 const ROPE_SIDES = 5;
 
 /** Rendering owns no gameplay state: all transforms come from the physics world. */
@@ -19,7 +19,7 @@ export class KendamaScene {
   private readonly inputPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   private readonly ropeGeometry = new THREE.BufferGeometry();
   private readonly ropePositions = new Float32Array((ROPE_SEGMENTS + 1) * ROPE_SIDES * 3);
-  private readonly ropePoints = Array.from({ length: ROPE_SEGMENTS + 1 }, () => new THREE.Vector3());
+  private readonly rope = new RopeVisual(ROPE_LENGTH);
   private readonly ballMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xb8392e, roughness: 0.25, metalness: 0, clearcoat: 0.65, clearcoatRoughness: 0.22,
   });
@@ -114,41 +114,14 @@ export class KendamaScene {
     this.scene.add(rope);
   }
 
-  private updateRope(): void {
+  resetRope(): void { this.rope.reset(); }
+
+  private updateRope(deltaSeconds: number): void {
     this.anchorKen.copy(KEN_ANCHOR).applyQuaternion(this.ken.quaternion).add(this.ken.position);
     this.anchorBall.copy(BALL_ANCHOR).applyQuaternion(this.ball.quaternion).add(this.ball.position);
-    const a = this.anchorKen;
-    const b = this.anchorBall;
-    const distance = a.distanceTo(b);
-    // Approximate a slack hanging rope with a length-preserving parabolic curve.
-    // Slight sideways sag avoids a degenerate folded line when the ends are vertically aligned.
-    const side = Math.max(0, 1 - Math.abs(a.x - b.x) / 0.06) * 0.2;
-    const sample = (sag: number, write: boolean): number => {
-      let length = 0;
-      let px = a.x, py = a.y, pz = a.z;
-      for (let i = 0; i <= ROPE_SEGMENTS; i++) {
-        const t = i / ROPE_SEGMENTS;
-        const arc = 4 * t * (1 - t) * sag;
-        const x = a.x + (b.x - a.x) * t + arc * side;
-        const y = a.y + (b.y - a.y) * t - arc;
-        const z = a.z + (b.z - a.z) * t;
-        if (i > 0) length += Math.hypot(x - px, y - py, z - pz);
-        if (write) this.ropePoints[i].set(x, y, z);
-        px = x; py = y; pz = z;
-      }
-      return length;
-    };
-    let low = 0, high = ROPE_LENGTH / 2;
-    if (distance < ROPE_LENGTH) {
-      for (let i = 0; i < 12; i++) {
-        const mid = (low + high) / 2;
-        if (sample(mid, false) < ROPE_LENGTH) low = mid;
-        else high = mid;
-      }
-    } else high = 0;
-    sample((low + high) / 2, true);
+    const ropePoints = this.rope.update(this.anchorKen, this.anchorBall, deltaSeconds);
     for (let i = 0; i <= ROPE_SEGMENTS; i++) {
-      this.tangent.subVectors(this.ropePoints[Math.min(i + 1, ROPE_SEGMENTS)], this.ropePoints[Math.max(i - 1, 0)]).normalize();
+      this.tangent.subVectors(ropePoints[Math.min(i + 1, ROPE_SEGMENTS)], ropePoints[Math.max(i - 1, 0)]).normalize();
       this.normal.crossVectors(this.tangent, this.up).normalize();
       if (this.normal.lengthSq() < 0.01) this.normal.set(1, 0, 0);
       this.binormal.crossVectors(this.tangent, this.normal).normalize();
@@ -157,9 +130,9 @@ export class KendamaScene {
         const n = Math.cos(angle) * 0.00075;
         const bn = Math.sin(angle) * 0.00075;
         const offset = (i * ROPE_SIDES + j) * 3;
-        this.ropePositions[offset] = this.ropePoints[i].x + this.normal.x * n + this.binormal.x * bn;
-        this.ropePositions[offset + 1] = this.ropePoints[i].y + this.normal.y * n + this.binormal.y * bn;
-        this.ropePositions[offset + 2] = this.ropePoints[i].z + this.normal.z * n + this.binormal.z * bn;
+        this.ropePositions[offset] = ropePoints[i].x + this.normal.x * n + this.binormal.x * bn;
+        this.ropePositions[offset + 1] = ropePoints[i].y + this.normal.y * n + this.binormal.y * bn;
+        this.ropePositions[offset + 2] = ropePoints[i].z + this.normal.z * n + this.binormal.z * bn;
       }
     }
     this.ropeGeometry.attributes.position.needsUpdate = true;
@@ -187,12 +160,12 @@ export class KendamaScene {
     return result;
   }
 
-  render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation): void {
+  render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation, deltaSeconds = 1 / 60): void {
     this.ken.position.copy(kenPosition);
     this.ken.quaternion.copy(kenRotation);
     this.ball.position.copy(ballPosition);
     this.ball.quaternion.copy(ballRotation);
-    this.updateRope();
+    this.updateRope(deltaSeconds);
     this.renderer.render(this.scene, this.camera);
   }
 

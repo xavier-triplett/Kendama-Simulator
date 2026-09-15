@@ -12,7 +12,7 @@ async function main() {
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
   const clearStatus = () => { status.textContent = ''; };
-  const input = new GripInput(app, physics, (x, y) => scene.pointerToWorld(x, y), clearStatus);
+  const input = new GripInput(app, physics, (x, y) => scene.pointerToWorld(x, y), () => { scene.resetRope(); clearStatus(); });
   const cancelDemo = () => { demoTick = -1; clearStatus(); };
   app.addEventListener('pointerdown', cancelDemo);
   app.addEventListener('wheel', cancelDemo);
@@ -22,9 +22,11 @@ async function main() {
       cancelDemo();
       input.sync();
       physics.resetBall();
+      scene.resetRope();
     }
     if (event.code === 'KeyD' && !event.repeat) {
       physics.reset();
+      scene.resetRope();
       input.sync();
       demoTick = 0;
       clearStatus();
@@ -43,7 +45,8 @@ async function main() {
   } });
   document.addEventListener('visibilitychange', () => { previousTime = performance.now(); accumulator = 0; });
   function frame(now: number) {
-    accumulator += Math.min((now - previousTime) / 1000, 0.1);
+    const frameDelta = Math.min((now - previousTime) / 1000, 0.1);
+    accumulator += frameDelta;
     previousTime = now;
     while (accumulator >= STEP) {
       if (demoTick < 0) input.step(STEP);
@@ -58,7 +61,7 @@ async function main() {
       accumulator -= STEP;
     }
     const pose = physics.sample(accumulator / STEP);
-    scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation);
+    scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation, frameDelta);
     frames++;
     requestAnimationFrame(frame);
   }

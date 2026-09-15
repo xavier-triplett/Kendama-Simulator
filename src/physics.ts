@@ -10,6 +10,11 @@ export const BALL_RADIUS = DIM.ballRadius;
 export const FLOOR_Y = -0.32;
 export const KEN_ANCHOR = new Vector3(0, 0.0177681732, -0.00834);
 export const BALL_ANCHOR = new Vector3(0.00010475, 0.02959385, 0.00000020);
+// Subcritical sphere drag approximation: F = 1/2 rho Cd A speed^2.
+// Unlike constant damping, this removes more energy from high-speed launches.
+const AIR_DENSITY = 1.225;
+const BALL_DRAG_COEFFICIENT = 0.47;
+const BALL_DRAG = 0.5 * AIR_DENSITY * BALL_DRAG_COEFFICIENT * Math.PI * BALL_RADIUS ** 2;
 const UP = new Vector3(0, 1, 0);
 export const CUP_RIM = new Vector3(...DIM.bigCupRim);
 const CUP_NORMAL = new Vector3(-1, 0, 0);
@@ -187,8 +192,20 @@ export class KendamaPhysics {
     this.ken.setNextKinematicTranslation(this.target);
     this.ken.setNextKinematicRotation(new Quaternion().setFromAxisAngle(
       new Vector3(0, 0, 1), this.targetAngle));
+    this.applyAirDrag();
     this.world.step();
     this.limitRope();
+  }
+
+  private applyAirDrag() {
+    const velocity = vec(this.ball.linvel());
+    const speed = velocity.length();
+    if (speed === 0) return;
+    // Integrate quadratic drag analytically for this substep. The impulse always
+    // opposes velocity and cannot reverse it or add energy, even after a flick.
+    const drag = BALL_DRAG * speed * STEP;
+    const impulse = velocity.multiplyScalar(-drag / (1 + drag / this.ball.mass()));
+    this.ball.applyImpulse(impulse, true);
   }
 
   private limitRope() {
