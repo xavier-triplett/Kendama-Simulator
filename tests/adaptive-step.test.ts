@@ -45,6 +45,42 @@ test('very slow vertical input stays quiet and needs only one physics interval',
   } finally { physics.dispose(); }
 });
 
+test('a freely spinning ball with a slack string does not request contact substeps in empty space', async () => {
+  const physics = await createPhysics();
+  try {
+    physics.setSpatialMode(true);
+    physics.ball.setTranslation({ x: 0.22, y: 0.5, z: 0 }, true);
+    physics.ball.setLinvel({ x: 0.4, y: 0.3, z: 0.2 }, true);
+    physics.ball.setAngvel({ x: 150, y: 200, z: 80 }, true);
+    for (let tick = 0; tick < 12; tick++) {
+      physics.step();
+      assert.equal(physics.lastSubsteps, 1,
+        'Ball surface spin must not spend a collision budget while nothing can reach it.');
+      assert.ok(physics.ropeDistance() < ROPE_LENGTH - 0.08);
+      assert.ok(!physics.lastStepHadKenContact);
+    }
+    assert.ok(physics.ball.translation().x > 0.25, 'Free translation must continue normally.');
+    assert.ok(vector(physics.ball.angvel()).length() > 250, 'The optimization must not damp or freeze the spin.');
+  } finally { physics.dispose(); }
+});
+
+test('spin around the string attachment axis does not cause repeated rope refinement', async () => {
+  const physics = await createPhysics();
+  try {
+    physics.setSpatialMode(true);
+    const position = vector(physics.ball.translation());
+    const axis = BALL_ANCHOR.clone().applyQuaternion(physics.ball.rotation()).normalize();
+    physics.ball.setAngvel(axis.multiplyScalar(200), true);
+    for (let tick = 0; tick < 120; tick++) {
+      physics.step();
+      assert.equal(physics.lastSubsteps, 1, 'Rotation that leaves the attachment fixed does not stretch the string.');
+      assert.ok(vector(physics.ball.translation()).distanceTo(position) < 0.00001);
+      assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
+    }
+    assert.ok(vector(physics.ball.angvel()).length() > 170, 'The freely spinning ball must remain dynamic.');
+  } finally { physics.dispose(); }
+});
+
 test('an off-center taut string shares its impulse between ball translation and rotation', async () => {
   const speed = 0.2;
   const { physics, attachment } = await isolatedTether(speed);

@@ -114,13 +114,13 @@ export class KendamaPhysics {
       .setAdditionalMassProperties(0.065, new Vector3(),
         new Vector3().setScalar(0.4 * 0.065 * BALL_RADIUS ** 2), new Quaternion()));
     this.ballColliders = createTamaColliders(this.world, this.ball);
-    this.ballCollider = this.ballColliders[0];
     this.ball.recomputeMassPropertiesFromColliders();
     this.world.createImpulseJoint(RAPIER.JointData.rope(ROPE_LENGTH * PHYSICS_UNITS_PER_METER,
       toPhysicsVector(KEN_ANCHOR), toPhysicsVector(BALL_ANCHOR)), this.ken.raw, this.ball.raw, true);
     createMetricCollider(this.world, RAPIER.ColliderDesc.cuboid(5, 0.05, 5)
       .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
     this.tamaContact = new TamaContactModel(this.world, this.ball, this.ballColliders, [spikeCollider, tipCollider]);
+    this.ballCollider = this.tamaContact.sphere;
     this.ballColliders.push(this.tamaContact.sphere);
     for (const collider of this.ballColliders) {
       collider.setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
@@ -261,6 +261,52 @@ export class KendamaPhysics {
     this.previousBallRotation.copy(this.ball.rotation());
   }
 
+  private requiredSubsteps(rotation: Quaternion) {
+    const velocity = vec(this.ball.linvel());
+    const spin = vec(this.ball.angvel());
+    const ballDisplacement = velocity.clone().multiplyScalar(STEP);
+    const kenDisplacement = this.target.clone().sub(this.previousKen);
+    const kenTurn = this.previousKenRotation.angleTo(rotation);
+    const gravity = Math.hypot(this.world.gravity.x, this.world.gravity.y, this.world.gravity.z)
+      / PHYSICS_UNITS_PER_METER;
+    const gravityTravel = 0.5 * gravity * STEP ** 2;
+
+    // Refine contact motion when the swept centers can reach the ken's enclosing
+    // sphere or the floor. Empty space does not require 2 mm surface intervals.
+    const relativePosition = this.previousBall.clone().sub(this.previousKen);
+    const relativeSweep = ballDisplacement.clone().sub(kenDisplacement);
+    const sweepLengthSquared = relativeSweep.lengthSq();
+    const nearestTime = sweepLengthSquared === 0 ? 0
+      : Math.max(0, Math.min(1, -relativePosition.dot(relativeSweep) / sweepLengthSquared));
+    const nearbyKen = relativePosition.addScaledVector(relativeSweep, nearestTime).length()
+      <= KEN_BOUNDING_RADIUS + BALL_RADIUS + gravityTravel + 0.003;
+    const nearbyFloor = this.previousBall.y - BALL_RADIUS + Math.min(0, ballDisplacement.y) - gravityTravel
+      <= FLOOR_Y + 0.003;
+    const contactTravel = nearbyKen || nearbyFloor
+      ? ballDisplacement.length() + BALL_RADIUS * spin.length() * STEP
+        + kenDisplacement.length() + KEN_BOUNDING_RADIUS * kenTurn + gravityTravel
+      : 0;
+
+    const ballArm = BALL_ANCHOR.clone().applyQuaternion(this.previousBallRotation);
+    const kenAnchor = KEN_ANCHOR.clone().applyQuaternion(this.previousKenRotation).add(this.previousKen);
+    const nextKenAnchor = KEN_ANCHOR.clone().applyQuaternion(rotation).add(this.target);
+    const attachmentSpeed = spin.clone().cross(ballArm).length();
+    const spinSpeed = spin.length();
+    const attachmentArc = spinSpeed === 0 ? 0
+      : 2 * attachmentSpeed / spinSpeed * Math.sin(Math.min(Math.PI, spinSpeed * STEP) / 2);
+    const anchorDistance = ballArm.clone().add(this.previousBall).distanceTo(kenAnchor);
+    const possibleStretch = ballDisplacement.length() + attachmentArc
+      + kenDisplacement.length() + KEN_ANCHOR.length() * kenTurn + gravityTravel;
+    // Refine relative attachment motion when tension is possible. Shared
+    // translation and spin around the attachment itself do not stretch a string.
+    // Guaranteed slack flight has no joint response requiring extra intervals.
+    const ropeTravel = anchorDistance + possibleStretch >= ROPE_LENGTH
+      ? ballDisplacement.sub(nextKenAnchor.sub(kenAnchor)).length() + attachmentSpeed * STEP + gravityTravel
+      : 0;
+    return Math.max(1, Math.min(MAX_PHYSICS_SUBSTEPS,
+      Math.ceil(Math.max(contactTravel, ropeTravel) / MAX_SURFACE_TRAVEL)));
+  }
+
   step() {
     this.savePrevious();
     this.lastStepHadKenContact = false;
@@ -270,14 +316,7 @@ export class KendamaPhysics {
     const rotation = this.spatial
       ? new Quaternion().setFromEuler(new Euler(this.targetPitch, this.targetYaw, this.targetAngle, 'YXZ'))
       : new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.targetAngle);
-    // Resolve fast surface motion in smaller intervals. More solver iterations
-    // alone cannot recover contact normals or anchor arcs skipped in a long step.
-    const ballTravel = (vec(this.ball.linvel()).length() + BALL_RADIUS * vec(this.ball.angvel()).length()) * STEP;
-    const kenTravel = this.previousKen.distanceTo(this.target)
-      + KEN_BOUNDING_RADIUS * this.previousKenRotation.angleTo(rotation);
-    const gravity = Math.hypot(this.world.gravity.x, this.world.gravity.y, this.world.gravity.z) / PHYSICS_UNITS_PER_METER;
-    this.lastSubsteps = Math.max(1, Math.min(MAX_PHYSICS_SUBSTEPS,
-      Math.ceil((ballTravel + kenTravel + 0.5 * gravity * STEP ** 2) / MAX_SURFACE_TRAVEL)));
+    this.lastSubsteps = this.requiredSubsteps(rotation);
     const dt = STEP / this.lastSubsteps;
     this.world.timestep = dt;
     for (let step = 1; step <= this.lastSubsteps; step++) {

@@ -4,6 +4,7 @@ import { KendamaScene } from './scene';
 import { GripInput } from './input';
 import { ImpactAudio } from './impact-audio';
 import { SPIKE_DEMO, SPATIAL_SPIKE_DEMO } from './spike-demo';
+import { FrameProfile } from './frame-profile';
 
 async function main() {
   const app = document.querySelector<HTMLElement>('#app')!;
@@ -16,6 +17,7 @@ async function main() {
   physics.setSpatialMode(true);
   const scene = await KendamaScene.create(app);
   const audio = new ImpactAudio();
+  const profile = new URLSearchParams(location.search).has('profile') ? new FrameProfile() : null;
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
   let timeScale = 1;
@@ -93,6 +95,8 @@ async function main() {
     if (document.hidden) input.stop();
   });
   function frame(now: number) {
+    const frameStarted = profile ? performance.now() : 0;
+    const elapsed = (now - previousTime) / 1000;
     const frameDelta = Math.min((now - previousTime) / 1000, 0.1);
     previousTime = now;
     const buttons = input.pollGamepad();
@@ -108,6 +112,7 @@ async function main() {
     const deviceText = input.controllerConnected ? 'Controller connected' : 'Mouse / keyboard · controller ready';
     if (deviceText !== lastDevice) { device.textContent = lastDevice = deviceText; }
     accumulator += frameDelta * timeScale;
+    let intervals = 0;
     while (accumulator >= STEP) {
       if (demoTick < 0) input.step(STEP);
       if (demoTick >= 0) {
@@ -121,11 +126,14 @@ async function main() {
         }
       }
       physics.step();
+      if (profile) intervals += physics.lastSubsteps;
       audio.observe(physics.ball.linvel(), physics.lastStepHadKenContact, STEP);
       accumulator -= STEP;
     }
     const pose = physics.sample(accumulator / STEP);
+    const renderingStarted = profile ? performance.now() : 0;
     scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation, frameDelta * timeScale);
+    profile?.record(elapsed, renderingStarted - frameStarted, performance.now() - renderingStarted, intervals);
     frames++;
     requestAnimationFrame(frame);
   }
