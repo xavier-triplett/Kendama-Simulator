@@ -1,84 +1,173 @@
 import { Vector3 } from 'three';
 import type { KendamaPhysics } from './physics';
 import { GripMotion } from './grip-motion';
+import { idleAxes, PadButtons, readPad } from './controller';
 
-/** Pointer Events make the same grip path usable by mouse, pen, and touch. */
+const MOVE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyS',
+  'KeyQ', 'KeyE', 'KeyJ', 'KeyL', 'KeyI', 'KeyK']);
+
+/** Mouse, keys and controller prescribe the same smoothed physical grip. */
 export class GripInput {
   private pointer: number | null = null;
   private offset = new Vector3();
-  private tiltStartX = 0;
-  private tiltStartAngle = 0;
+  private startX = 0;
+  private startY = 0;
+  private startAngle = 0;
+  private startPitch = 0;
+  private startYaw = 0;
+  private draggingRotation = false;
   private tilting = false;
   private readonly motion = new GripMotion();
   private moving = false;
   private lastPointer = new Vector3();
-  private lastPointerX = 0;
+  private lastX = 0;
+  private lastY = 0;
+  private keys = new Set<string>();
+  private padAxes = idleAxes();
+  private readonly padButtons = new PadButtons();
+  private focused = true;
+  private previousAxes = idleAxes();
+  controllerConnected = false;
+  private endPointer: () => void;
 
   constructor(element: HTMLElement, private readonly physics: KendamaPhysics,
-    project: (x: number, y: number) => Vector3, onReset: () => void) {
+    project: (x: number, y: number, depth?: number) => Vector3, onReset: () => void,
+    private readonly onIntent: () => void = () => {}) {
     this.sync();
+    this.endPointer = () => {
+      const pointer = this.pointer;
+      this.pointer = null;
+      element.classList.remove('dragging');
+      if (pointer !== null && element.hasPointerCapture(pointer)) element.releasePointerCapture(pointer);
+    };
+    element.addEventListener('contextmenu', event => event.preventDefault());
     element.addEventListener('pointerdown', event => {
-      if (this.pointer !== null || event.button !== 0) return;
+      if (this.pointer !== null || (event.button !== 0 && event.button !== 2)) return;
+      this.onIntent();
       this.sync();
       this.pointer = event.pointerId;
-      this.lastPointerX = event.clientX;
-      this.lastPointer.copy(project(event.clientX, event.clientY));
+      this.lastX = this.startX = event.clientX;
+      this.lastY = this.startY = event.clientY;
+      this.lastPointer.copy(project(event.clientX, event.clientY, physics.target.z));
       this.offset.copy(physics.target).sub(this.lastPointer);
-      this.tiltStartX = event.clientX;
-      this.tiltStartAngle = physics.targetAngle;
+      this.startAngle = physics.targetAngle;
+      this.startPitch = physics.targetPitch ?? 0;
+      this.startYaw = physics.targetYaw ?? 0;
       this.tilting = event.shiftKey;
+      this.draggingRotation = event.button === 2;
       element.setPointerCapture(event.pointerId);
       element.classList.add('dragging');
     });
     element.addEventListener('pointermove', event => {
       if (event.pointerId !== this.pointer) return;
       this.moving = true;
-      this.lastPointerX = event.clientX;
-      this.lastPointer.copy(project(event.clientX, event.clientY));
-      if (this.tilting) {
-        this.motion.targetAngle = this.tiltStartAngle - (event.clientX - this.tiltStartX) * 0.008;
+      this.lastX = event.clientX;
+      this.lastY = event.clientY;
+      this.lastPointer.copy(project(event.clientX, event.clientY, physics.target.z));
+      if (this.draggingRotation && physics.spatial) {
+        this.motion.targetPitch = this.startPitch + (event.clientY - this.startY) * 0.008;
+        this.motion.targetYaw = this.startYaw + (event.clientX - this.startX) * 0.008;
+      } else if (this.tilting || this.draggingRotation) {
+        this.motion.targetAngle = this.startAngle - (event.clientX - this.startX) * 0.008;
       } else {
-        const point = this.lastPointer.clone().add(this.offset);
-        this.motion.target.set(Math.max(-0.65, Math.min(0.65, point.x)), Math.max(0.12, Math.min(0.95, point.y)), 0);
+        this.motion.target.copy(this.lastPointer).add(this.offset);
+        this.clampTarget();
       }
     });
-    const end = () => {
-      const pointer = this.pointer;
-      this.pointer = null;
-      element.classList.remove('dragging');
-      if (pointer !== null && element.hasPointerCapture(pointer)) element.releasePointerCapture(pointer);
-    };
-    element.addEventListener('pointerup', end);
-    element.addEventListener('pointercancel', end);
-    element.addEventListener('lostpointercapture', end);
-    window.addEventListener('blur', end);
+    element.addEventListener('pointerup', this.endPointer);
+    element.addEventListener('pointercancel', this.endPointer);
+    element.addEventListener('lostpointercapture', this.endPointer);
+    window.addEventListener('blur', () => { this.focused = false; this.stop(); });
+    window.addEventListener('focus', () => { this.focused = true; });
     element.addEventListener('wheel', event => {
       event.preventDefault();
+      this.onIntent();
       if (!this.moving) this.sync();
       this.moving = true;
       this.motion.targetAngle -= Math.max(-100, Math.min(100, event.deltaY)) * 0.003;
     }, { passive: false });
     window.addEventListener('keydown', event => {
-      if (event.code === 'KeyD') { end(); this.sync(); }
-      if (event.code === 'KeyR') { end(); physics.reset(); this.sync(); onReset(); }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (MOVE_KEYS.has(event.code)) {
+        event.preventDefault();
+        this.onIntent();
+        this.keys.add(event.code);
+      }
+      if (event.code === 'KeyD') this.stop();
+      if (event.code === 'KeyR' && !event.repeat) { this.stop(); physics.reset(); this.sync(); onReset(); }
     });
+    window.addEventListener('keyup', event => this.keys.delete(event.code));
   }
 
-  /** Forget queued input after reset or a demo, without changing the ken. */
+  private clampTarget() {
+    this.motion.target.x = Math.max(-0.65, Math.min(0.65, this.motion.target.x));
+    this.motion.target.y = Math.max(0.12, Math.min(0.95, this.motion.target.y));
+    this.motion.target.z = this.physics.spatial ? Math.max(-0.45, Math.min(0.45, this.motion.target.z)) : 0;
+  }
+
+  /** Forget queued movement after reset/demo, preserving the current grip. */
   sync() {
-    this.motion.reset(this.physics.target, this.physics.targetAngle);
+    this.motion.reset(this.physics.target, this.physics.targetAngle,
+      this.physics.targetPitch ?? 0, this.physics.targetYaw ?? 0);
     this.moving = false;
+    this.previousAxes = idleAxes();
     if (this.pointer !== null) {
       this.offset.copy(this.physics.target).sub(this.lastPointer);
-      this.tiltStartX = this.lastPointerX;
-      this.tiltStartAngle = this.physics.targetAngle;
+      this.startX = this.lastX;
+      this.startY = this.lastY;
+      this.startAngle = this.physics.targetAngle;
+      this.startPitch = this.physics.targetPitch ?? 0;
+      this.startYaw = this.physics.targetYaw ?? 0;
     }
   }
 
+  stop() { this.endPointer?.(); this.keys.clear(); this.padAxes = idleAxes(); this.sync(); }
+
+  pollGamepad(): number[] {
+    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = this.focused ? Array.from(pads).find(p => p?.connected && p.mapping === 'standard') ?? null : null;
+    this.controllerConnected = !!pad;
+    this.padAxes = readPad(pad, this.physics.spatial);
+    const pressed = this.padButtons.poll(pad);
+    if (Object.values(this.padAxes).some(value => value !== 0)) this.onIntent();
+    return pressed;
+  }
+
   step(dt: number) {
+    const key = (positive: string, negative: string) => Number(this.keys.has(positive)) - Number(this.keys.has(negative));
+    const axes = {
+      x: this.padAxes.x + key('ArrowRight', 'ArrowLeft'),
+      y: this.padAxes.y + key('ArrowUp', 'ArrowDown'),
+      z: this.physics.spatial ? this.padAxes.z + key('KeyS', 'KeyW') : 0,
+      roll: this.padAxes.roll + key('KeyQ', 'KeyE'),
+      pitch: this.physics.spatial ? this.padAxes.pitch + key('KeyK', 'KeyI') : 0,
+      yaw: this.physics.spatial ? this.padAxes.yaw + key('KeyL', 'KeyJ') : 0,
+    };
+    const active = Object.values(axes).some(value => value !== 0);
+    if (active) {
+      if (!this.moving) this.sync();
+      this.moving = true;
+    }
+    // Drive only the axes being pressed. Mouse orientation can be combined with
+    // keyboard depth, and releasing a key cancels only that axis's queued path.
+    const translation = new Vector3(axes.x * 0.8, axes.y * 2.0, axes.z * 0.8).clampLength(0, 2.4);
+    for (const axis of ['x', 'y', 'z'] as const) {
+      if (axes[axis]) this.motion.target[axis] = this.motion.position[axis] + translation[axis] * (dt + 0.04);
+      else if (this.previousAxes[axis]) this.motion.stopTranslation(axis);
+    }
+    for (const [axis, value, target] of [
+      ['roll', 'angle', 'targetAngle'], ['pitch', 'pitch', 'targetPitch'], ['yaw', 'yaw', 'targetYaw'],
+    ] as const) {
+      if (axes[axis]) this.motion[target] = this.motion[value] + axes[axis] * 3.2 * (dt + 0.04);
+      else if (this.previousAxes[axis]) this.motion.stopRotation(axis);
+    }
+    if (active) this.clampTarget();
+    this.previousAxes = axes;
     if (!this.moving) return;
     this.motion.advance(dt);
     this.physics.target.copy(this.motion.position);
     this.physics.targetAngle = this.motion.angle;
+    this.physics.targetPitch = this.motion.pitch;
+    this.physics.targetYaw = this.motion.yaw;
   }
 }

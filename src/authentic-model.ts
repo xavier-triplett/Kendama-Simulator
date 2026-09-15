@@ -3,15 +3,35 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { assemblePart, SOURCE_FILES } from './assembly';
 
+/** Paint follows the assembled tama coordinates, including its physical hole. */
+function addTamaGuideBand(material: THREE.MeshPhysicalMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>',
+      '#include <common>\nvarying vec3 vTamaPosition;').replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvTamaPosition = position;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
+      '#include <common>\nvarying vec3 vTamaPosition;').replace('#include <color_fragment>', `
+        #include <color_fragment>
+        float edge = max(fwidth(vTamaPosition.y), 0.00002);
+        float band = smoothstep(-0.022 - edge, -0.022 + edge, vTamaPosition.y)
+          * (1.0 - smoothstep(-0.011 - edge, -0.011 + edge, vTamaPosition.y));
+        float exterior = smoothstep(0.0285, 0.0295, length(vTamaPosition));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.92, 0.87), band * exterior);
+      `);
+  };
+  material.customProgramCacheKey = () => 'kendama-tama-guide-band-v1';
+}
+
 /** Load the author's original meshes. Missing assets are fatal: no substitute shape. */
 export async function loadAuthenticModel(ballMaterial: THREE.MeshPhysicalMaterial) {
+  addTamaGuideBand(ballMaterial);
   const loader = new STLLoader();
   const ken = new THREE.Group();
   const tama = new THREE.Group();
   ken.name = 'JH authentic kendama — original assembled STL parts';
   tama.name = 'JH authentic tama — original assembled STL halves';
   const wood = new THREE.MeshPhysicalMaterial({
-    color: 0xbf935f, roughness: 0.48, clearcoat: 0.12, clearcoatRoughness: 0.55,
+    color: 0xc99a62, roughness: 0.48, clearcoat: 0.16, clearcoatRoughness: 0.5,
   });
   const loaded = await Promise.all(SOURCE_FILES.map(async name => ({
     name,
@@ -31,6 +51,7 @@ export async function loadAuthenticModel(ballMaterial: THREE.MeshPhysicalMateria
       (part.part === 'ken' ? ken : tama).add(mesh);
     }
     shadedSource.dispose();
+    geometry.dispose();
   }
   return { ken, tama };
 }

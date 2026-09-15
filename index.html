@@ -3,14 +3,44 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#e9e5dd" />
-    <title>Kendama — Physics Study</title>
+    <meta name="theme-color" content="#bfc3c7" />
+    <title>Kendama — Playground</title>
   </head>
   <body>
     <main id="app" aria-label="Interactive kendama physics simulator"></main>
-    <div class="caption" aria-hidden="true"><span>KENDAMA</span><span>A PHYSICS STUDY</span></div>
+    <header class="identity">
+      <div class="eyebrow">A LITTLE PRACTICE. A LOT OF FEEL.</div>
+      <h1>KENDAMA<span>遊</span></h1>
+      <div class="settings"><span id="mode">FREE 3D</span><i></i><span id="pace">REAL TIME</span></div>
+      <p><kbd>V</kbd> Change mode <span class="separator">/</span> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Speed</p>
+    </header>
     <p id="status" role="status">Loading physics…</p>
-    <p class="instructions">Drag to move · Shift + drag to tilt · Scroll to turn · B to reset ball · R to reset all · D for spike demo</p>
+    <aside class="controls" aria-label="Game controls">
+      <div class="control-heading"><span>FIND YOUR FLOW</span><span><kbd>H</kbd> Hide help</span></div>
+      <p class="compact-guide">Drag to move · Scroll to roll<br>Right drag to orient · W / S for depth</p>
+      <div class="control-columns">
+        <section>
+          <h2>MOUSE & KEYS</h2>
+          <dl>
+            <div><dt>Move / lift</dt><dd>Drag · Arrow keys</dd></div>
+            <div><dt>Roll</dt><dd>Scroll · Shift + drag · Q / E</dd></div>
+            <div><dt>Pitch / yaw</dt><dd>Right drag · I / K · J / L</dd></div>
+            <div><dt>Depth</dt><dd>W / S</dd></div>
+          </dl>
+        </section>
+        <section class="gamepad-help">
+          <h2>CONTROLLER</h2>
+          <dl>
+            <div><dt>Move / lift</dt><dd>Left stick · LT / RT</dd></div>
+            <div><dt>Orient / yaw</dt><dd>Right stick · LB / RB</dd></div>
+            <div><dt>Ball / all / demo</dt><dd>A · B · X</dd></div>
+            <div><dt>Color / mode / speed</dt><dd>Y · View · Menu</dd></div>
+          </dl>
+        </section>
+      </div>
+      <div class="quick-keys"><span><kbd>B</kbd> Reset ball</span><span><kbd>R</kbd> Reset all</span><span><kbd>D</kbd> Spike demo</span><span><kbd>C</kbd> Color</span></div>
+    </aside>
+    <footer><span id="device">Mouse / keyboard · controller ready</span><span><kbd>M</kbd> <span id="sound">Sound on</span></span></footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { Quaternion, Vector3 } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import measuredProfiles from './measured-profiles.json';
 import cupProfiles from './cup-profiles.json';
@@ -23,7 +23,7 @@ const CUP_NORMAL = new Vector3(-1, 0, 0);
 const vec = (v: { x: number; y: number; z: number }) => new Vector3(v.x, v.y, v.z);
 const quat = (q: { x: number; y: number; z: number; w: number }) => new Quaternion(q.x, q.y, q.z, q.w);
 
-/** All lengths are meters. Pointer control and rigid bodies share the XY play plane. */
+/** Public poses use meters; full 3D play and XY practice share the same physics. */
 export class KendamaPhysics {
   readonly world: RAPIER.World;
   readonly ken: MetricBody;
@@ -32,6 +32,9 @@ export class KendamaPhysics {
   readonly ballColliders: RAPIER.Collider[];
   readonly target = new Vector3(0, 0.45, 0);
   targetAngle = 0;
+  targetPitch = 0;
+  targetYaw = 0;
+  spatial = false;
   private previousBall = new Vector3();
   private previousKen = new Vector3();
   private previousBallRotation = new Quaternion();
@@ -50,8 +53,11 @@ export class KendamaPhysics {
     // Speculative contacts must not bridge the bore's real air gap and
     // friction-lock the spike. Prediction is twice the 0.1 mm contact slop.
     this.world.integrationParameters.normalizedPredictionDistance = 0.0002;
+    // CCD must not clamp the player's prescribed grip behind its target. That
+    // accumulated error otherwise becomes an artificial catch-up velocity.
+    // Continuous collision detection remains enabled on the dynamic ball.
     this.ken = createMetricBody(this.world, RAPIER.RigidBodyDesc.kinematicPositionBased()
-      .setTranslation(0, 0.45, 0).setCcdEnabled(true).setCanSleep(false)
+      .setTranslation(0, 0.45, 0).setCcdEnabled(false).setCanSleep(false)
       .enabledTranslations(true, true, false)
       .enabledRotations(false, false, true));
     // Convex rings follow the turned handle instead of filling the flared shape
@@ -156,9 +162,35 @@ export class KendamaPhysics {
     }
   }
 
+  /** Switch between full 3D play and the accessible fixed-plane practice mode. */
+  touchingKen(): boolean {
+    for (const collider of this.ballColliders) {
+      let touching = false;
+      this.world.contactPairsWith(collider, other => {
+        if (other.parent()?.handle !== this.ken.handle) return;
+        this.world.contactPair(collider, other, manifold => {
+          for (let point = 0; point < manifold.numContacts(); point++) {
+            if (manifold.contactDist(point) <= 0.0002 * PHYSICS_UNITS_PER_METER) touching = true;
+          }
+        });
+      });
+      if (touching) return true;
+    }
+    return false;
+  }
+
+  setSpatialMode(spatial: boolean) {
+    this.spatial = spatial;
+    for (const body of [this.ken, this.ball]) {
+      body.raw.setEnabledTranslations(true, true, spatial, true);
+      body.raw.setEnabledRotations(spatial, spatial, true, true);
+    }
+    this.reset();
+  }
+
   reset() {
     this.target.set(0, 0.45, 0);
-    this.targetAngle = 0;
+    this.targetAngle = this.targetPitch = this.targetYaw = 0;
     const kenPosition = this.target.clone();
     this.ken.setTranslation(kenPosition, true);
     this.ken.setNextKinematicTranslation(kenPosition);
@@ -182,10 +214,12 @@ export class KendamaPhysics {
     const kenAnchor = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation()))
       .add(vec(this.ken.translation()));
     const anchorDepth = ballAnchor.z - kenAnchor.z;
-    const initial = kenAnchor
+    const initial = kenAnchor.clone()
       .add(new Vector3(0, -Math.sqrt(ROPE_LENGTH ** 2 - anchorDepth ** 2), anchorDepth))
       .sub(ballAnchor);
-    initial.z = 0;
+    if (this.spatial) {
+      initial.copy(kenAnchor).add(new Vector3(0, -ROPE_LENGTH, 0)).sub(ballAnchor);
+    } else initial.z = 0;
     // A low grip rests the hole's flat lip on the floor. Its missing lower
     // spherical cap cannot support the ball at the old sphere-radius height.
     if (initial.y < FLOOR_Y - DIM.ballHoleLipY) {
@@ -215,8 +249,10 @@ export class KendamaPhysics {
     // velocity from that motion, while impacts and string tension affect only
     // the dynamic ball. An untouched target cannot drift under the ball's load.
     this.ken.setNextKinematicTranslation(this.target);
-    this.ken.setNextKinematicRotation(new Quaternion().setFromAxisAngle(
-      new Vector3(0, 0, 1), this.targetAngle));
+    const rotation = this.spatial
+      ? new Quaternion().setFromEuler(new Euler(this.targetPitch, this.targetYaw, this.targetAngle, 'YXZ'))
+      : new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.targetAngle);
+    this.ken.setNextKinematicRotation(rotation);
     this.applyAirDrag();
     this.world.step();
     this.limitRope();
@@ -240,8 +276,8 @@ export class KendamaPhysics {
     const a = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation())).add(vec(this.ken.translation()));
     const b = BALL_ANCHOR.clone().applyQuaternion(quat(this.ball.rotation())).add(vec(this.ball.translation()));
     const delta = b.sub(a);
-    const allowed = Math.sqrt(ROPE_LENGTH ** 2 - delta.z ** 2);
-    delta.z = 0;
+    const allowed = this.spatial ? ROPE_LENGTH : Math.sqrt(ROPE_LENGTH ** 2 - delta.z ** 2);
+    if (!this.spatial) delta.z = 0;
     const distance = delta.length();
     if (distance <= allowed) return;
     const direction = delta.divideScalar(distance);
@@ -261,8 +297,8 @@ export class KendamaPhysics {
     const a = KEN_ANCHOR.clone().applyQuaternion(pose.kenRotation).add(pose.kenPosition);
     const b = BALL_ANCHOR.clone().applyQuaternion(pose.ballRotation).add(pose.ballPosition);
     const delta = b.sub(a);
-    const allowed = Math.sqrt(ROPE_LENGTH ** 2 - delta.z ** 2);
-    delta.z = 0;
+    const allowed = this.spatial ? ROPE_LENGTH : Math.sqrt(ROPE_LENGTH ** 2 - delta.z ** 2);
+    if (!this.spatial) delta.z = 0;
     const distance = delta.length();
     if (distance > allowed) {
       delta.divideScalar(distance);

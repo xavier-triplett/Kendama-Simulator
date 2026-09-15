@@ -1,3 +1,5 @@
+import { BALL_ANCHOR, KEN_ANCHOR } from './physics';
+
 /** A reproducible straight pull, clearance arc, and spike landing at 120 Hz.
  * These are grip positions only. The ball is never placed or steered by playback.
  */
@@ -14,5 +16,17 @@ export const SPIKE_DEMO: readonly (readonly [number, number, number])[] = Array.
     }
     // Hold still. Gravity and the bore's collision surfaces complete the spike.
     return [0, 0.35, 0];
+  },
+);
+
+/** Full 3D counterpart: [X, Y, Z, roll], in meters and radians at 120 Hz.
+ * The ordinary reset hangs below the measured string attachment, slightly
+ * behind the spike. Move the grip to that fixed depth during the clearance arc.
+ * This prerecorded path never reads or adjusts the simulated ball.
+ */
+export const SPATIAL_SPIKE_DEMO: readonly (readonly [number, number, number, number])[] = SPIKE_DEMO.map(
+  ([x, y, roll], tick) => {
+    const clearance = Math.max(0, Math.min(1, (tick - 53) / 24));
+    return [x, y, (KEN_ANCHOR.z - BALL_ANCHOR.z) * clearance, roll];
   },
 );

@@ -2,66 +2,130 @@ import './style.css';
 import { createPhysics, STEP } from './physics';
 import { KendamaScene } from './scene';
 import { GripInput } from './input';
-import { SPIKE_DEMO } from './spike-demo';
+import { ImpactAudio } from './impact-audio';
+import { SPIKE_DEMO, SPATIAL_SPIKE_DEMO } from './spike-demo';
 
 async function main() {
   const app = document.querySelector<HTMLElement>('#app')!;
   const status = document.querySelector<HTMLElement>('#status')!;
+  const mode = document.querySelector<HTMLElement>('#mode')!;
+  const pace = document.querySelector<HTMLElement>('#pace')!;
+  const device = document.querySelector<HTMLElement>('#device')!;
+  const soundLabel = document.querySelector<HTMLElement>('#sound')!;
   const physics = await createPhysics();
+  physics.setSpatialMode(true);
   const scene = await KendamaScene.create(app);
+  const audio = new ImpactAudio();
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
+  let timeScale = 1;
+  let muted = false;
+  let colorIndex = 0;
+  const colors = [0xc42d28, 0x216e9c, 0xcca131, 0x42745a, 0x292a30];
   const clearStatus = () => { status.textContent = ''; };
-  const input = new GripInput(app, physics, (x, y) => scene.pointerToWorld(x, y), () => { scene.resetRope(); clearStatus(); });
-  const cancelDemo = () => { demoTick = -1; clearStatus(); };
-  app.addEventListener('pointerdown', cancelDemo);
-  app.addEventListener('wheel', cancelDemo);
+  const updateHud = () => {
+    mode.textContent = physics.spatial ? 'FREE 3D' : 'PLANE PRACTICE';
+    pace.textContent = timeScale === 1 ? 'REAL TIME' : Math.round(timeScale * 100) + '% SPEED';
+    soundLabel.textContent = muted ? 'Sound off' : 'Sound on';
+  };
+  const cancelDemo = () => {
+    if (demoTick >= 0) { demoTick = -1; input.sync(); clearStatus(); }
+  };
+  const input = new GripInput(app, physics, (x, y, depth) => scene.pointerToWorld(x, y, depth),
+    () => { cancelDemo(); scene.resetRope(); clearStatus(); }, () => { cancelDemo(); audio.unlock(); });
+  const resetBall = () => {
+    cancelDemo();
+    input.stop();
+    physics.resetBall();
+    scene.resetRope();
+    clearStatus();
+  };
+  const resetAll = () => {
+    cancelDemo();
+    physics.reset();
+    input.stop();
+    scene.resetRope();
+    clearStatus();
+  };
+  const changeMode = () => {
+    cancelDemo();
+    physics.setSpatialMode(!physics.spatial);
+    input.stop();
+    scene.resetRope();
+    updateHud();
+  };
+  const startDemo = () => {
+    physics.reset();
+    input.stop();
+    scene.resetRope();
+    demoTick = 0;
+    updateHud();
+    status.textContent = 'Spike demo · move to take over';
+  };
+  const cycleColor = () => scene.setBallColor(colors[++colorIndex % colors.length]);
   window.addEventListener('keydown', event => {
-    if (event.code === 'KeyR') cancelDemo();
-    if (event.code === 'KeyB' && !event.repeat) {
-      cancelDemo();
-      input.sync();
-      physics.resetBall();
-      scene.resetRope();
-    }
-    if (event.code === 'KeyD' && !event.repeat) {
-      physics.reset();
-      scene.resetRope();
-      input.sync();
-      demoTick = 0;
-      clearStatus();
-      status.textContent = 'Spike demonstration · drag to take over';
-    }
+    audio.unlock();
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'KeyB') resetBall();
+    if (event.code === 'KeyD') startDemo();
+    if (event.code === 'KeyV') changeMode();
+    if (event.code === 'KeyC') cycleColor();
+    if (event.code === 'KeyH') document.body.classList.toggle('hide-help');
+    if (event.code === 'KeyM') { muted = !muted; audio.setMuted(muted); }
+    if (event.code === 'Digit1') timeScale = 0.5;
+    if (event.code === 'Digit2') timeScale = 0.75;
+    if (event.code === 'Digit3') timeScale = 1;
+    updateHud();
   });
+  updateHud();
   clearStatus();
   let previousTime = performance.now();
   let accumulator = 0;
   let frames = 0;
-  // Read-only browser diagnostics; simulation tests import the physics module directly.
+  let lastDevice = '';
   Object.defineProperty(window, '__kendama', { value: {
-    snapshot: () => ({ ready: true, frames,
+    snapshot: () => ({ ready: true, frames, spatial: physics.spatial, timeScale,
       ken: { ...physics.ken.translation() }, ball: { ...physics.ball.translation() },
       target: physics.target.toArray(), ropeDistance: physics.ropeDistance() }),
   } });
-  document.addEventListener('visibilitychange', () => { previousTime = performance.now(); accumulator = 0; });
+  document.addEventListener('visibilitychange', () => {
+    previousTime = performance.now(); accumulator = 0;
+    if (document.hidden) input.stop();
+  });
   function frame(now: number) {
     const frameDelta = Math.min((now - previousTime) / 1000, 0.1);
-    accumulator += frameDelta;
     previousTime = now;
+    const buttons = input.pollGamepad();
+    if (buttons.length) audio.unlock();
+    for (const button of buttons) {
+      if (button === 0) resetBall();
+      if (button === 1) resetAll();
+      if (button === 2) startDemo();
+      if (button === 3) cycleColor();
+      if (button === 8) changeMode();
+      if (button === 9) { timeScale = timeScale === 1 ? 0.5 : timeScale === 0.5 ? 0.75 : 1; updateHud(); }
+    }
+    const deviceText = input.controllerConnected ? 'Controller connected' : 'Mouse / keyboard · controller ready';
+    if (deviceText !== lastDevice) { device.textContent = lastDevice = deviceText; }
+    accumulator += frameDelta * timeScale;
     while (accumulator >= STEP) {
       if (demoTick < 0) input.step(STEP);
       if (demoTick >= 0) {
-        const target = SPIKE_DEMO[demoTick++];
+        const target = physics.spatial ? SPATIAL_SPIKE_DEMO[demoTick++] : SPIKE_DEMO[demoTick++];
         if (target) {
-          physics.target.set(target[0], target[1], 0);
-          physics.targetAngle = target[2];
-        } else cancelDemo();
+          physics.target.set(target[0], target[1], physics.spatial ? target[2] : 0);
+          physics.targetAngle = physics.spatial ? target[3]! : target[2];
+        } else {
+          cancelDemo();
+          status.textContent = 'Your turn · B to reset the ball';
+        }
       }
       physics.step();
+      audio.observe(physics.ball.linvel(), physics.touchingKen(), STEP);
       accumulator -= STEP;
     }
     const pose = physics.sample(accumulator / STEP);
-    scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation, frameDelta);
+    scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation, frameDelta * timeScale);
     frames++;
     requestAnimationFrame(frame);
   }
@@ -70,5 +134,5 @@ async function main() {
 
 main().catch(error => {
   console.error(error);
-  document.querySelector('#status')!.textContent = 'Could not load the original model or physics. Reload to retry.';
+  document.querySelector('#status')!.textContent = 'Could not load the model or physics. Reload to retry.';
 });

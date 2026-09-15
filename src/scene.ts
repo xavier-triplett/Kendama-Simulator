@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadAuthenticModel } from './authentic-model';
-import { KEN_ANCHOR, BALL_ANCHOR, ROPE_LENGTH } from './physics';
+import { KEN_ANCHOR, BALL_ANCHOR, ROPE_LENGTH, BALL_RADIUS } from './physics';
 import { RopeVisual } from './rope-visual';
 
 type Position = { x: number; y: number; z: number };
@@ -11,8 +11,21 @@ const ROPE_SIDES = 5;
 /** Rendering owns no gameplay state: all transforms come from the physics world. */
 export class KendamaScene {
   readonly renderer: THREE.WebGLRenderer;
-  readonly camera: THREE.OrthographicCamera;
+  readonly camera: THREE.PerspectiveCamera;
   private readonly scene = new THREE.Scene();
+  private readonly cameraTarget = new THREE.Vector3(0, 0.28, 0);
+  private readonly cameraDirection = new THREE.Vector3(0, 0.95, 1.45).normalize();
+  private readonly cameraUp = new THREE.Vector3(0, 1.45, -0.95).normalize();
+  private readonly kenBounds: THREE.Vector3[] = [];
+  private readonly framePoints = Array.from({ length: 16 }, () => new THREE.Vector3());
+  private readonly desiredCameraTarget = new THREE.Vector3();
+  private cameraDistance = 1.05;
+  private frameTop = 1;
+  private frameBottom = 1;
+  private cameraFramed = false;
+  private cameraHeld = false;
+  private readonly holdCamera = () => { this.cameraHeld = true; };
+  private readonly releaseCamera = () => { this.cameraHeld = false; };
   private readonly ken = new THREE.Group();
   private readonly ball = new THREE.Group();
   private readonly raycaster = new THREE.Raycaster();
@@ -21,7 +34,7 @@ export class KendamaScene {
   private readonly ropePositions = new Float32Array((ROPE_SEGMENTS + 1) * ROPE_SIDES * 3);
   private readonly rope = new RopeVisual(ROPE_LENGTH);
   private readonly ballMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0xb8392e, roughness: 0.25, metalness: 0, clearcoat: 0.65, clearcoatRoughness: 0.22,
+    color: 0xc42d28, roughness: 0.32, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.26,
   });
   private readonly anchorKen = new THREE.Vector3();
   private readonly anchorBall = new THREE.Vector3();
@@ -37,43 +50,68 @@ export class KendamaScene {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.touchAction = 'none';
     this.renderer.domElement.setAttribute('aria-label', 'Interactive kendama physics simulation');
     container.appendChild(this.renderer.domElement);
+    // Keep the projection fixed from the first pointer sample through release.
+    this.renderer.domElement.addEventListener('pointerdown', this.holdCamera);
+    container.addEventListener('lostpointercapture', this.releaseCamera);
+    window.addEventListener('pointerup', this.releaseCamera);
+    window.addEventListener('pointercancel', this.releaseCamera);
+    window.addEventListener('blur', this.releaseCamera);
 
-    this.scene.background = new THREE.Color(0xe8e6df);
-    this.scene.fog = new THREE.Fog(0xe8e6df, 3.6, 8);
-    this.camera = new THREE.OrthographicCamera(-1, 1, 0.55, -0.55, 0.01, 15);
-    this.camera.position.set(0, 0.45, 2.4);
-    this.camera.lookAt(0, 0.45, 0);
+    this.scene.background = new THREE.Color(0xbfc3c7);
+    this.scene.fog = new THREE.Fog(0xbfc3c7, 3.6, 8);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.01, 20);
 
-    this.scene.add(new THREE.HemisphereLight(0xf9fbff, 0x8b7963, 2.1));
-    const key = new THREE.DirectionalLight(0xfff2df, 3.5);
-    key.position.set(-1.5, 3, 2);
+    this.scene.add(new THREE.HemisphereLight(0xf4f7ff, 0x77716b, 1.75));
+    const key = new THREE.DirectionalLight(0xfff3e2, 3.0);
+    key.position.set(-1.6, 3.5, 1.8);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = -1.7;
-    key.shadow.camera.right = 1.7;
-    key.shadow.camera.top = 1.7;
-    key.shadow.camera.bottom = -1.7;
+    key.shadow.camera.left = -1.2;
+    key.shadow.camera.right = 1.2;
+    key.shadow.camera.top = 1.2;
+    key.shadow.camera.bottom = -1.2;
     key.shadow.camera.near = 0.1;
     key.shadow.camera.far = 7;
-    key.shadow.normalBias = 0.001;
+    key.shadow.normalBias = 0.0004;
     key.shadow.bias = -0.00005;
     key.shadow.radius = 3;
     key.target.position.set(0, 0.25, 0);
     this.scene.add(key, key.target);
-    const fill = new THREE.DirectionalLight(0xe8efff, 0.8);
+    const fill = new THREE.DirectionalLight(0xe8efff, 0.6);
     fill.position.set(2, 1, -1);
     this.scene.add(fill);
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshStandardMaterial({
-      color: 0xe5e1d7, roughness: 1,
-    }));
+    const floorMaterial = new THREE.MeshStandardMaterial({ color: 0xbfc0c2, roughness: 1 });
+    // Grid lines live on the receiving surface, so shadows cross them naturally.
+    floorMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace('#include <common>',
+        '#include <common>\nvarying vec2 vFloorGrid;').replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvFloorGrid = position.xy;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
+        #include <common>
+        varying vec2 vFloorGrid;
+        float floorGridLine(vec2 point, float spacing) {
+          vec2 grid = point / spacing;
+          vec2 edge = abs(fract(grid - 0.5) - 0.5) / max(fwidth(grid), vec2(0.0001));
+          return 1.0 - min(min(edge.x, edge.y), 1.0);
+        }
+      `).replace('#include <color_fragment>', `
+        #include <color_fragment>
+        float floorDistance = length(vFloorGrid);
+        float minorLine = floorGridLine(vFloorGrid, 0.1) * (1.0 - smoothstep(1.5, 4.0, floorDistance));
+        float majorLine = floorGridLine(vFloorGrid, 0.5) * (1.0 - smoothstep(3.0, 7.0, floorDistance));
+        diffuseColor.rgb *= 1.0 - max(minorLine * 0.14, majorLine * 0.30);
+      `);
+    };
+    floorMaterial.customProgramCacheKey = () => 'kendama-floor-grid-v1';
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), floorMaterial);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.32;
     floor.receiveShadow = true;
@@ -90,6 +128,12 @@ export class KendamaScene {
       const model = await loadAuthenticModel(scene.ballMaterial);
       scene.ken.add(model.ken);
       scene.ball.add(model.tama);
+      const bounds = new THREE.Box3().setFromObject(model.ken);
+      for (const x of [bounds.min.x, bounds.max.x]) {
+        for (const y of [bounds.min.y, bounds.max.y]) {
+          for (const z of [bounds.min.z, bounds.max.z]) scene.kenBounds.push(new THREE.Vector3(x, y, z));
+        }
+      }
       return scene;
     } catch (error) {
       scene.dispose();
@@ -108,13 +152,19 @@ export class KendamaScene {
     }
     this.ropeGeometry.setAttribute('position', new THREE.BufferAttribute(this.ropePositions, 3).setUsage(THREE.DynamicDrawUsage));
     this.ropeGeometry.setIndex(indices);
-    const rope = new THREE.Mesh(this.ropeGeometry, new THREE.MeshStandardMaterial({ color: 0xc5b08a, roughness: 1 }));
+    const rope = new THREE.Mesh(this.ropeGeometry, new THREE.MeshStandardMaterial({ color: 0x202124, roughness: 0.95 }));
     rope.frustumCulled = false;
     rope.castShadow = true;
     this.scene.add(rope);
   }
 
-  resetRope(): void { this.rope.reset(); }
+  resetRope(): void {
+    this.rope.reset();
+    this.cameraHeld = false;
+    this.cameraFramed = false;
+  }
+
+  setBallColor(color: string | number): void { this.ballMaterial.color.set(color); }
 
   private updateRope(deltaSeconds: number): void {
     this.anchorKen.copy(KEN_ANCHOR).applyQuaternion(this.ken.quaternion).add(this.ken.position);
@@ -139,25 +189,75 @@ export class KendamaScene {
     this.ropeGeometry.computeVertexNormals();
   }
 
+  private frameCamera(deltaSeconds: number): void {
+    if (this.cameraHeld || this.kenBounds.length !== 8) return;
+    for (let i = 0; i < 8; i++) {
+      this.framePoints[i].copy(this.kenBounds[i]).applyQuaternion(this.ken.quaternion).add(this.ken.position);
+      // A sphere's framing must not wobble as its orientation changes.
+      this.framePoints[i + 8].set(i & 4 ? BALL_RADIUS : -BALL_RADIUS,
+        i & 2 ? BALL_RADIUS : -BALL_RADIUS, i & 1 ? BALL_RADIUS : -BALL_RADIUS).add(this.ball.position);
+    }
+    const count = this.framePoints.length + this.rope.points.length;
+    const pointAt = (index: number) => index < this.framePoints.length
+      ? this.framePoints[index] : this.rope.points[index - this.framePoints.length];
+    // Only the held ken controls the view center. A swinging ball must never
+    // appear to drag the grip around; reserve space below it for the string.
+    this.desiredCameraTarget.copy(this.ken.position).addScaledVector(this.cameraUp, -0.12);
+    const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+    const follow = this.cameraFramed ? 1 - Math.exp(-5 * dt) : 1;
+    this.cameraTarget.lerp(this.desiredCameraTarget, follow);
+
+    const tangent = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    let distance = Math.max(0.68 / (2 * tangent), 0.24 / (2 * tangent * this.camera.aspect));
+    const centerY = this.cameraTarget.dot(this.cameraUp);
+    const centerDepth = this.cameraTarget.dot(this.cameraDirection);
+    // Include the entire toy around the ken-led center. The extra margin
+    // gives the smooth outward zoom time to respond to a toss.
+    for (let i = 0; i < count; i++) {
+      const point = pointAt(i);
+      const depth = point.dot(this.cameraDirection) - centerDepth;
+      const y = point.dot(this.cameraUp) - centerY;
+      const verticalRoom = y >= 0 ? this.frameTop : this.frameBottom;
+      distance = Math.max(distance,
+        depth + (Math.abs(y) + 0.075) / (tangent * verticalRoom),
+        depth + (Math.abs(point.x - this.cameraTarget.x) + 0.075) / (tangent * this.camera.aspect));
+    }
+    if (!this.cameraFramed) this.cameraDistance = distance;
+    else {
+      const zoomRate = distance > this.cameraDistance ? 12 : 1.5;
+      this.cameraDistance = THREE.MathUtils.lerp(this.cameraDistance, distance, 1 - Math.exp(-zoomRate * dt));
+    }
+    this.cameraFramed = true;
+    this.positionCamera();
+  }
+
+  private positionCamera(): void {
+    this.camera.position.copy(this.cameraDirection).multiplyScalar(this.cameraDistance).add(this.cameraTarget);
+    this.camera.lookAt(this.cameraTarget);
+    this.camera.updateMatrixWorld();
+  }
+
   resize(): void {
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const halfHeight = Math.max(0.60, 0.40 / (width / height));
-    this.camera.left = -halfHeight * width / height;
-    this.camera.right = halfHeight * width / height;
-    this.camera.top = halfHeight;
-    this.camera.bottom = -halfHeight;
+    this.camera.aspect = width / height;
+    // Leave the header and compact controls clear on narrow screens.
+    this.frameTop = width < 600 ? Math.max(0.2, 1 - 2 * 145 / height) : 1;
+    this.frameBottom = width < 600 ? Math.max(0.2, 1 - 2 * 130 / height) : 1;
     this.camera.updateProjectionMatrix();
+    this.cameraFramed = false;
+    this.positionCamera();
     this.renderer.setSize(width, height, false);
   }
 
-  pointerToWorld(clientX: number, clientY: number): THREE.Vector3 {
+  pointerToWorld(clientX: number, clientY: number, depth = 0): THREE.Vector3 {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const pointer = new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
+    const pointer = new THREE.Vector2((clientX - rect.left) / Math.max(rect.width, 1) * 2 - 1,
+      -(clientY - rect.top) / Math.max(rect.height, 1) * 2 + 1);
     this.raycaster.setFromCamera(pointer, this.camera);
-    const result = new THREE.Vector3();
-    this.raycaster.ray.intersectPlane(this.inputPlane, result);
-    return result;
+    this.inputPlane.constant = -depth;
+    const result = new THREE.Vector3(this.ken.position.x, this.ken.position.y, depth);
+    return this.raycaster.ray.intersectPlane(this.inputPlane, result) ?? result;
   }
 
   render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation, deltaSeconds = 1 / 60): void {
@@ -166,10 +266,16 @@ export class KendamaScene {
     this.ball.position.copy(ballPosition);
     this.ball.quaternion.copy(ballRotation);
     this.updateRope(deltaSeconds);
+    this.frameCamera(deltaSeconds);
     this.renderer.render(this.scene, this.camera);
   }
 
   dispose(): void {
+    this.renderer.domElement.removeEventListener('pointerdown', this.holdCamera);
+    this.container.removeEventListener('lostpointercapture', this.releaseCamera);
+    window.removeEventListener('pointerup', this.releaseCamera);
+    window.removeEventListener('pointercancel', this.releaseCamera);
+    window.removeEventListener('blur', this.releaseCamera);
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     this.scene.traverse((object) => {
