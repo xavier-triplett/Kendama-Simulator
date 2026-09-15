@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BALL_ANCHOR, KEN_ANCHOR, createPhysics, ROPE_LENGTH } from '../src/physics';
+import { BALL_ANCHOR, BALL_RADIUS, CUP_RIM, KEN_ANCHOR, createPhysics, ROPE_LENGTH } from '../src/physics';
 
 test('the string has a hard maximum length and the ball stays in the control plane', async () => {
   const physics = await createPhysics();
@@ -33,9 +33,9 @@ test('the string has a hard maximum length and the ball stays in the control pla
 test('recorded grip movement lofts the hanging ball into solid ken contact without attaching it', async () => {
   const physics = await createPhysics();
   // This fixture contains only pointer target X/Y and grip angle, one per fixed tick.
-  // D uses its explicit demonstration setup; normal R reset starts vertically at rest.
-  // After that setup, replay never places, steers, or applies forces to the ball.
-  physics.resetDemo();
+  // D starts from the same stationary hanging pose as the player reset.
+  // Replay only moves the held ken; it never places, steers, or applies forces to the ball.
+  physics.reset();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
   const startingHeight = physics.ball.translation().y;
   let highest = startingHeight;
@@ -62,6 +62,14 @@ test('recorded grip movement lofts the hanging ball into solid ken contact witho
     assert.ok(highest > startingHeight + 0.4, 'Grip movement must physically loft the hanging ball.');
     assert.ok(solidContact, 'The ball must hit solid ken geometry.');
     assert.ok(consecutiveContactTicks >= 60, 'The cup must support the ball through persistent contact for the last half-second of the demonstration.');
+    // The final grip is rotated -90 degrees, so the big cup points upward.
+    // Confirm that persistent contact is inside that bowl, not elsewhere on the ken.
+    const ball = physics.ball.translation();
+    const ken = physics.ken.translation();
+    const aboveRim = ball.y - (ken.y - CUP_RIM.x);
+    assert.ok(Math.abs(ball.x - (ken.x + CUP_RIM.y)) < 0.003, 'The ball must finish centered over the big cup.');
+    assert.ok(aboveRim > BALL_RADIUS * 0.6 && aboveRim < BALL_RADIUS, 'The ball must sit inside the big cup rim.');
+    assert.ok(Math.hypot(...Object.values(physics.ball.linvel())) < 0.02, 'The supported ball must finish at rest.');
     assert.equal(physics.world.impulseJoints.len(), 1);
     physics.world.impulseJoints.forEach(joint => {
       assert.notEqual(joint.type(), RAPIER.JointType.Fixed, 'Physical contact must never create a fixed attachment.');
@@ -93,28 +101,50 @@ test('the ball collides with the shaft and cannot pass through the ken', async (
   } finally { physics.dispose(); }
 });
 
-test('the demonstration replays after contact and arbitrary play without accumulating joints', async () => {
+test('the demonstration keeps catching after idle, reset, contact, and arbitrary play without attachments', async () => {
   const physics = await createPhysics();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
-  const replay = () => {
-    physics.resetDemo();
+  const hasContact = () => {
+    let contact = false;
+    for (let i = 0; i < physics.ken.numColliders(); i++) {
+      physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
+        for (let j = 0; j < manifold.numContacts(); j++) {
+          if (manifold.contactDist(j) <= 0.0008) contact = true;
+        }
+      });
+    }
+    return contact;
+  };
+  const replay = (context: string) => {
+    physics.reset();
+    let consecutiveContactTicks = 0;
     for (const [x, y, angle] of path) {
       physics.target.set(x, y, 0);
       physics.targetAngle = angle;
       physics.step();
+      consecutiveContactTicks = hasContact() ? consecutiveContactTicks + 1 : 0;
+    }
+    assert.ok(consecutiveContactTicks >= 60, `${context}: the cup must support the ball for the final half-second.`);
+    // The recorded input ending must not let the ball fall away or depend on a latch.
+    for (let tick = 0; tick < 240; tick++) {
+      physics.step();
+      assert.ok(hasContact(), `${context}: physical cup support must continue after playback ends (tick ${tick}).`);
     }
     assert.equal(physics.world.impulseJoints.len(), 1);
     physics.world.impulseJoints.forEach(joint => assert.equal(joint.contactsEnabled(), true));
     for (const value of Object.values(physics.ball.translation())) assert.ok(Number.isFinite(value));
   };
   try {
-    replay();
-    replay();
+    for (let tick = 0; tick < 600; tick++) physics.step();
+    replay('after idle');
+    replay('after a previous demonstration');
+    physics.reset();
+    replay('after player reset');
     for (let tick = 0; tick < 240; tick++) {
       physics.target.set(Math.sin(tick / 13) * 0.4, 0.5 + Math.cos(tick / 19) * 0.3, 0);
       physics.targetAngle = Math.sin(tick / 17);
       physics.step();
     }
-    replay();
+    replay('after arbitrary play');
   } finally { physics.dispose(); }
 });

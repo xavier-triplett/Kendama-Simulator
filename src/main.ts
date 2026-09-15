@@ -19,7 +19,7 @@ async function main() {
   window.addEventListener('keydown', event => {
     if (event.code === 'KeyR') cancelDemo();
     if (event.code === 'KeyD' && !event.repeat) {
-      physics.resetDemo();
+      physics.reset();
       demoTick = 0;
       clearStatus();
       status.textContent = 'Physics demonstration · drag to take over';

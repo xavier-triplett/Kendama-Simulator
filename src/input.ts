@@ -30,7 +30,12 @@ export class GripInput {
         physics.target.set(Math.max(-0.65, Math.min(0.65, point.x)), Math.max(0.12, Math.min(0.95, point.y)), 0);
       }
     });
-    const end = () => { this.pointer = null; element.classList.remove('dragging'); };
+    const end = () => {
+      const pointer = this.pointer;
+      this.pointer = null;
+      element.classList.remove('dragging');
+      if (pointer !== null && element.hasPointerCapture(pointer)) element.releasePointerCapture(pointer);
+    };
     element.addEventListener('pointerup', end);
     element.addEventListener('pointercancel', end);
     element.addEventListener('lostpointercapture', end);
@@ -40,6 +45,7 @@ export class GripInput {
       physics.targetAngle -= Math.max(-100, Math.min(100, event.deltaY)) * 0.003;
     }, { passive: false });
     window.addEventListener('keydown', event => {
+      if (event.code === 'KeyD') end();
       if (event.code === 'KeyR') { end(); physics.reset(); onReset(); }
     });
   }

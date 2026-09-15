@@ -75,7 +75,7 @@ test('rope permits slack without pushing the ball to its maximum length', async 
   });
 });
 
-test('taut rope stops outward travel and transfers force to the ken', async () => {
+test('taut rope stops outward travel while the player holds the ken still', async () => {
   await withPhysics(physics => {
     physics.world.gravity = zero;
     const local = KEN_ANCHOR.clone().add(new Vector3(ROPE_LENGTH, 0, 0)).sub(BALL_ANCHOR);
@@ -83,7 +83,8 @@ test('taut rope stops outward travel and transfers force to the ken', async () =
     physics.step();
     assert.ok(physics.ropeDistance() < ROPE_LENGTH + 0.005);
     assert.ok(physics.ball.linvel().x < 1.9, 'Tension must slow the outward-moving ball.');
-    assert.ok(physics.ken.linvel().x > 0.01, 'The dynamic ken must react to string tension.');
+    assert.equal(physics.ken.translation().x, physics.target.x, 'String tension cannot move the held ken.');
+    assert.equal(physics.ken.linvel().x, 0);
   });
 });
 
@@ -246,10 +247,11 @@ test('reset starts motionless below the ken and stays still until the grip moves
       const start = new Vector3().copy(physics.ball.translation());
       assert.ok(Math.abs(start.x - physics.ken.translation().x) < 1e-7);
       assert.ok(start.y < physics.ken.translation().y);
-      for (const body of [physics.ken, physics.ball]) {
-        assert.equal(new Vector3().copy(body.linvel()).length(), 0);
-        assert.equal(new Vector3().copy(body.angvel()).length(), 0);
-      }
+      assert.equal(new Vector3().copy(physics.ball.linvel()).length(), 0);
+      assert.equal(new Vector3().copy(physics.ball.angvel()).length(), 0);
+      // Kinematic velocity is derived from the next pose during the solver step;
+      // reset must schedule an unchanged pose, regardless of prior movement.
+      assert.ok(new Vector3().copy(physics.ken.nextTranslation()).distanceTo(physics.ken.translation()) < 1e-7);
       assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
       for (const alpha of [0, 0.5, 1]) {
         assert.ok(physics.sample(alpha).ballPosition.distanceTo(start) < 1e-7,
@@ -267,5 +269,48 @@ test('reset starts motionless below the ken and stays still until the grip moves
       assert.ok(new Vector3().copy(physics.ball.translation()).distanceTo(start) > 0.01,
         'The ball must respond freely as soon as the player moves the grip.');
     }
+  });
+});
+
+
+test('ball impacts and sustained string tension cannot move an untouched ken', async () => {
+  await withPhysics(physics => {
+    const position = new Vector3().copy(physics.ken.translation());
+    const rotation = new Quaternion().copy(physics.ken.rotation());
+    // Swing a ball into the ken, then let the taut string pull on its anchor.
+    physics.ball.setTranslation({ x: -0.075, y: 0.425, z: 0 }, true);
+    physics.ball.setLinvel({ x: 1.2, y: 0, z: 0 }, true);
+    let contacted = false;
+    let tensionTicks = 0;
+    for (let tick = 0; tick < 600; tick++) {
+      physics.step();
+      contacted ||= hasKenContact(physics);
+      if (physics.ropeDistance() > ROPE_LENGTH - 0.001) tensionTicks++;
+      assert.ok(new Vector3().copy(physics.ken.translation()).distanceTo(position) < 1e-7);
+      assert.ok(new Quaternion().copy(physics.ken.rotation()).angleTo(rotation) < 1e-7);
+      assert.equal(new Vector3().copy(physics.ken.linvel()).length(), 0);
+      const pose = physics.sample(0.5);
+      assert.ok(pose.kenPosition.distanceTo(position) < 1e-7,
+        'The render string correction must never move the held ken.');
+    }
+    assert.ok(contacted, 'The scenario must include solid ball-to-ken contact.');
+    assert.ok(tensionTicks > 60, 'The scenario must include sustained string tension.');
+  });
+});
+
+test('moving the held ken transfers motion to the ball through the string', async () => {
+  await withPhysics(physics => {
+    const start = new Vector3().copy(physics.ball.translation());
+    for (let tick = 1; tick <= 60; tick++) {
+      physics.target.set(0.15 * tick / 60, 0.45 + 0.1 * tick / 60, 0);
+      physics.targetAngle = 0.2 * tick / 60;
+      physics.step();
+      assert.ok(new Vector3().copy(physics.ken.translation()).distanceTo(physics.target) < 1e-7);
+      const expected = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), physics.targetAngle);
+      assert.ok(new Quaternion().copy(physics.ken.rotation()).normalize().angleTo(expected) < 1e-6);
+      assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
+    }
+    assert.ok(new Vector3().copy(physics.ball.translation()).distanceTo(start) > 0.05);
+    assert.ok(new Vector3().copy(physics.ball.linvel()).length() > 0.05);
   });
 });

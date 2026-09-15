@@ -16,10 +16,10 @@ Open the localhost URL printed by Vite. `npm run build` checks TypeScript and bu
 
 ## Play
 
-- **Drag anywhere** to move the ken. Grabbing preserves the pointer offset; the dynamic handle follows through a damped physical spring. Lift and lower it to pull the tama upward, then cushion its landing.
+- **Drag anywhere** to move the ken. Grabbing preserves the pointer offset; the handle follows your grip and stays fixed whenever you stop moving it. Lift and lower it to pull the tama upward, then cushion its landing.
 - **Shift + drag horizontally**, or **scroll**, to rotate the ken in the screen plane. The big cup is on the left and opens outward: rotate the handle clockwise by roughly 90 degrees to face that cup upward.
 - **R** resets the toy with the ball hanging motionless directly below the ken, ready for your next move.
-- **D** replays a physical toss and cup landing using recorded grip targets from its own preset starting pose. The ball moves entirely through the normal simulation. Drag to take over at any time.
+- **D** replays a physical toss and cup landing using recorded grip targets from the same stationary reset pose. The ball moves entirely through the normal simulation. Drag to take over at any time.
 
 Balance and cushion the ball using the cup's contact surface. Tilt or move the support away and the ball falls freely. There is no attachment, snapping, release control, or catch state.
 
@@ -35,8 +35,8 @@ The older hand-modeled approximation has been removed.
 
 - Rapier was selected over Cannon-es for its native maximum-distance rope joint, CCD, and compound convex colliders. The compat package embeds WASM and works directly with Vite. [Rapier joint API](https://rapier.rs/javascript3d/classes/JointData.html#rope).
 - The simulation runs at **120 Hz** with 12 solver iterations and CCD on both bodies. Rendering interpolates completed steps; frame stalls are capped at 100 ms, and hidden tabs discard their time backlog.
-- The ken is dynamic, driven by a critically damped position spring and a bounded rotational spring. Forces and torques are cleared before each step. Pointer movement never applies an impulse directly to the ball.
-- A **0.4 m unilateral rope** joins off-center local anchors and allows slack. After each solver step, a mass-weighted constraint correction removes numerical overextension. Interpolated render poses enforce the same maximum. No spring stretches the string. The rendered string approximates a hanging curve with the same length; it has no collision or wrapping of its own.
+- The ken is a position-controlled kinematic body: the player prescribes its translation and rotation. Rapier computes its movement velocity for collisions and string tension. The ball cannot push or pull it away from that pose; the ball stays dynamic and receives all contact and string responses.
+- A **0.4 m unilateral rope** joins off-center local anchors and allows slack. After each solver step, a correction to the ball position removes numerical overextension. Interpolated render poses enforce the same maximum without shifting the held ken. No spring stretches the string. The rendered string approximates a hanging curve with the same length; it has no collision or wrapping of its own.
 - Cups are hollow assemblies of convex wedge colliders; the handle uses convex rings measured from the source meshes. The optimized compound uses 198 colliders. The largest angular chord approximation is about 0.82 mm; bowl axial slices introduce up to about 0.55 mm deviation. Rendered geometry retains the original source triangles. A single convex hull would incorrectly fill the cups.
 - The ball remains a dynamic rigid body at all times. Cup, shaft, and spike contacts use normal collision response, friction, and restitution. Contact never changes its pose or velocity through a catch rule, disables collisions, or creates an attachment joint. The rope is the only joint between the two bodies.
 - The rendered tama has the original hole geometry, while its collider is currently a sphere. The spike collides with that sphere; physical insertion into the hole is not yet represented.

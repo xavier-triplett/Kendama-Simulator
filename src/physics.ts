@@ -34,7 +34,7 @@ export class KendamaPhysics {
     this.world.numSolverIterations = 12;
     this.world.maxCcdSubsteps = 4;
     this.world.integrationParameters.normalizedAllowedLinearError = 0.0001;
-    this.ken = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+    this.ken = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
       .setTranslation(0, 0.45, 0).setCcdEnabled(true).setCanSleep(false)
       .enabledTranslations(true, true, false)
       .enabledRotations(false, false, true));
@@ -132,11 +132,10 @@ export class KendamaPhysics {
   reset() {
     this.target.set(0, 0.45, 0);
     this.targetAngle = 0;
-    // Start at the grip spring's loaded equilibrium, avoiding a downward bob
-    // as the hanging ball's weight first tensions the string.
     const kenPosition = this.target.clone();
-    kenPosition.y -= this.ball.mass() * 9.81 / (this.ken.mass() * 1600);
     this.ken.setTranslation(kenPosition, true);
+    this.ken.setNextKinematicTranslation(kenPosition);
+    this.ken.setNextKinematicRotation(new Quaternion());
     this.ken.setRotation(new Quaternion(), true);
     this.ken.setLinvel(new Vector3(), true);
     this.ken.setAngvel(new Vector3(), true);
@@ -161,20 +160,6 @@ export class KendamaPhysics {
     this.savePrevious();
   }
 
-  /** The recorded D demonstration has its own preset; player reset stays still. */
-  resetDemo() {
-    this.reset();
-    this.ken.setTranslation(this.target, true);
-    const anchorDepth = BALL_ANCHOR.z - KEN_ANCHOR.z;
-    const initial = this.target.clone().add(KEN_ANCHOR)
-      .add(new Vector3(0.16, -Math.sqrt(ROPE_LENGTH ** 2 - 0.16 ** 2 - anchorDepth ** 2), anchorDepth))
-      .sub(BALL_ANCHOR);
-    initial.z = 0;
-    this.ball.setTranslation(initial, true);
-    this.ball.setRotation(new Quaternion(), true);
-    this.savePrevious();
-  }
-
   private savePrevious() {
     this.previousKen.copy(this.ken.translation());
     this.previousBall.copy(this.ball.translation());
@@ -184,20 +169,12 @@ export class KendamaPhysics {
 
   step() {
     this.savePrevious();
-    const position = vec(this.ken.translation());
-    const velocity = vec(this.ken.linvel());
-    // Critically damped grip; cap acceleration so large pointer jumps remain physical.
-    const acceleration = this.target.clone().sub(position).multiplyScalar(1600)
-      .addScaledVector(velocity, -80).clampLength(0, 100);
-    acceleration.y += 9.81;
-    this.ken.resetForces(true);
-    this.ken.addForce(acceleration.multiplyScalar(this.ken.mass()), true);
-    const rotation = quat(this.ken.rotation());
-    const angle = 2 * Math.atan2(rotation.z, rotation.w);
-    const error = Math.atan2(Math.sin(this.targetAngle - angle), Math.cos(this.targetAngle - angle));
-    this.ken.resetTorques(true);
-    this.ken.addTorque({ x: 0, y: 0, z: Math.max(-0.06, Math.min(0.06,
-      0.14 * error - 0.008 * this.ken.angvel().z)) }, true);
+    // The player's grip prescribes the ken's pose. Rapier derives its contact
+    // velocity from that motion, while impacts and string tension affect only
+    // the dynamic ball. An untouched target cannot drift under the ball's load.
+    this.ken.setNextKinematicTranslation(this.target);
+    this.ken.setNextKinematicRotation(new Quaternion().setFromAxisAngle(
+      new Vector3(0, 0, 1), this.targetAngle));
     this.world.step();
     this.limitRope();
   }
@@ -205,7 +182,7 @@ export class KendamaPhysics {
   private limitRope() {
     // Rapier's unilateral rope joint supplies the physical tension and angular
     // response. Remove its submillimeter solver drift without pulling a slack
-    // string taut. Share correction by inverse mass, retaining the XY plane.
+    // string taut. Only the ball moves: the player holds the ken in place.
     const a = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation())).add(vec(this.ken.translation()));
     const b = BALL_ANCHOR.clone().applyQuaternion(quat(this.ball.rotation())).add(vec(this.ball.translation()));
     const delta = b.sub(a);
@@ -215,9 +192,7 @@ export class KendamaPhysics {
     if (distance <= allowed) return;
     const direction = delta.divideScalar(distance);
     const excess = distance - allowed;
-    const kenShare = this.ball.mass() / (this.ken.mass() + this.ball.mass());
-    this.ken.setTranslation(vec(this.ken.translation()).addScaledVector(direction, excess * kenShare), true);
-    this.ball.setTranslation(vec(this.ball.translation()).addScaledVector(direction, -excess * (1 - kenShare)), true);
+    this.ball.setTranslation(vec(this.ball.translation()).addScaledVector(direction, -excess), true);
   }
 
   sample(alpha: number) {
@@ -238,9 +213,7 @@ export class KendamaPhysics {
     if (distance > allowed) {
       delta.divideScalar(distance);
       const excess = distance - allowed;
-      const kenShare = this.ball.mass() / (this.ken.mass() + this.ball.mass());
-      pose.kenPosition.addScaledVector(delta, excess * kenShare);
-      pose.ballPosition.addScaledVector(delta, -excess * (1 - kenShare));
+      pose.ballPosition.addScaledVector(delta, -excess);
     }
     return pose;
   }
