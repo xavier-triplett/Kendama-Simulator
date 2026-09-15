@@ -97,7 +97,7 @@ export class GripInput {
         this.onIntent();
         this.keys.add(event.code);
       }
-      if ((event.code === 'KeyT' || event.code === 'KeyF') && !event.repeat) this.stop();
+      if ((event.code === 'KeyT' || event.code === 'KeyF' || event.code === 'KeyG') && !event.repeat) this.stop();
       if (event.code === 'KeyR' && !event.repeat) { this.stop(); physics.reset(); this.sync(); onReset(); }
     });
     window.addEventListener('keyup', event => {

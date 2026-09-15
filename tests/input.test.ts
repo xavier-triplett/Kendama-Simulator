@@ -4,7 +4,7 @@ import { Vector3 } from 'three';
 import { GripInput } from '../src/input';
 import type { KendamaPhysics } from '../src/physics';
 
-for (const demoKey of ['KeyT', 'KeyF']) test(`${demoKey} ends a held drag so old pointer motion cannot disrupt the demonstration landing`, () => {
+for (const demoKey of ['KeyT', 'KeyF', 'KeyG']) test(`${demoKey} ends a held drag so old pointer motion cannot disrupt the demonstration landing`, () => {
   const windowEvents = new EventTarget();
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { value: windowEvents, configurable: true });
@@ -192,7 +192,7 @@ test('window blur releases pointer capture and clears keyboard and controller mo
   assert.equal(f.physics.target.z, stopped[2], 'An old Shift state must not turn that lift into depth motion.');
 }));
 
-for (const demoKey of ['KeyT', 'KeyF']) test(`${demoKey} cancels held keys and an intentional new D resumes from the demonstration pose`, () => withInputFixture(f => {
+for (const demoKey of ['KeyT', 'KeyF', 'KeyG']) test(`${demoKey} cancels held keys and an intentional new D resumes from the demonstration pose`, () => withInputFixture(f => {
   f.key('keydown', 'ArrowRight');
   f.key('keydown', 'KeyS');
   f.step(12);
@@ -215,7 +215,7 @@ for (const demoKey of ['KeyT', 'KeyF']) test(`${demoKey} cancels held keys and a
   assert.equal(f.physics.targetYaw, 0.7);
 }));
 
-for (const demoKey of ['KeyT', 'KeyF']) test(`key auto-repeat cannot revive input cleared by ${demoKey} or stop a fresh manual takeover`, () => withInputFixture(f => {
+for (const demoKey of ['KeyT', 'KeyF', 'KeyG']) test(`key auto-repeat cannot revive input cleared by ${demoKey} or stop a fresh manual takeover`, () => withInputFixture(f => {
   f.key('keydown', 'KeyD');
   f.step(12);
   f.key('keydown', demoKey);
@@ -297,7 +297,7 @@ test('browser shortcuts with Ctrl, Meta, or Alt are not consumed as game control
   f.input.sync();
   const original = f.pose();
   for (const modifier of ['ctrlKey', 'metaKey', 'altKey'] as const) {
-    for (const code of ['KeyW', 'KeyA', 'KeyS', 'ArrowLeft', 'ArrowUp', 'KeyD', 'KeyT', 'KeyF', 'KeyR']) {
+    for (const code of ['KeyW', 'KeyA', 'KeyS', 'ArrowLeft', 'ArrowUp', 'KeyD', 'KeyT', 'KeyF', 'KeyG', 'KeyR']) {
       const event = f.key('keydown', code, { [modifier]: true });
       assert.equal(event.defaultPrevented, false, `${modifier} + ${code} must remain available to the browser.`);
       f.step(2);

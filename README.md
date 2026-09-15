@@ -30,6 +30,7 @@ The game opens in **Free 3D**. **V** switches between full depth/rotation and **
 | Reset all | R | B / right face button |
 | Spike demo | T | X / left face button |
 | Cup sequence: Big → Small → Base → Spike | F | — |
+| Stall sequence: Big bird → Small bird → Handle stall → Spike | G | — |
 | Ball color | C | Y / top face button |
 | Change mode | V | View / Select |
 | Practice speed | 1: 50%, 2: 75%, 3: real time | Menu / Start cycles speed |
@@ -43,7 +44,9 @@ Horizontal movement, lift, and depth have no fixed travel limit. The camera foll
 
 **B** stops the ball below the current ken without changing its pose. **R** restores the stationary hanging start. **T** replays a physical toss and spike landing in the current mode, using only prescribed grip targets. The 3D path moves the ken through a fixed clearance arc and beneath the ball at its hanging depth; all ball movement and orientation come from physics.
 
-**F** starts **Big cup → Small cup → Base cup → Spike** in either mode. The eight-second sequence resets once at the start, then uses uninterrupted physical tosses with a pause at each catch. It aims the receiving ken beneath the airborne ball through the normal hand smoother and holds the hand still after contact. It never places or steers the ball directly. Move to take over either demonstration. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
+**F** starts **Big cup → Small cup → Base cup → Spike** in either mode. The eight-second sequence resets once at the start, then uses uninterrupted physical tosses with a pause at each catch. It aims the receiving ken beneath the airborne ball through the normal hand smoother and holds the hand still after contact. It never places or steers the ball directly.
+
+**G** starts **Big bird → Small bird → Handle stall → Spike** in either mode. This ten-second sequence lands the ball's opening on the upper big-cup rim, then the small-cup rim, then the rim of the horizontal base cup, before finishing on the spike. Each balance uses the model's measured bevel and bore geometry. The demo resets once, commands only the hand, and holds the ken steady after contact. Move to take over any demonstration. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
 
 Balance and cushion the ball using the cup's contact surface. Tilt or withdraw the support and it falls freely. There is no attachment, snapping, release control, or catch state. The white band around the hole helps read its orientation. The help panel is display-only; every action uses a quick key or controller input.
 
