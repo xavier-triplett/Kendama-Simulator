@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
-import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, createPhysics, type KendamaPhysics } from '../src/physics';
+import { BALL_ANCHOR, CUP_SEAT, SPIKE_SEAT, KEN_ANCHOR, ROPE_LENGTH, createPhysics, type KendamaPhysics } from '../src/physics';
 
 const zero = new Vector3();
 
@@ -89,7 +89,7 @@ test('a slow centered drop catches on real cup contact and emits one event', asy
     const catches: string[] = [];
     physics.onCatch = kind => catches.push(kind);
     turnBigCupUp(physics);
-    placeBall(physics, new Vector3(-0.08, 0.025, 0), new Vector3(0, -0.1, 0));
+    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
     for (let tick = 0; tick < 90; tick++) physics.step();
     assert.equal(physics.caught, 'cup');
     assert.deepEqual(catches, ['cup']);
@@ -101,7 +101,7 @@ test('a slow centered drop catches on real cup contact and emits one event', asy
 test('a caught ball follows a moving grip, then resumes physical motion on release', async () => {
   await withPhysics(physics => {
     turnBigCupUp(physics);
-    placeBall(physics, new Vector3(-0.08, 0.025, 0), new Vector3(0, -0.1, 0));
+    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
     for (let tick = 0; tick < 45; tick++) physics.step();
     assert.equal(physics.caught, 'cup');
 
@@ -109,7 +109,7 @@ test('a caught ball follows a moving grip, then resumes physical motion on relea
     physics.targetAngle = 0;
     const localBall = () => new Vector3().copy(physics.ball.translation()).sub(physics.ken.translation())
       .applyQuaternion(new Quaternion().copy(physics.ken.rotation()).invert());
-    const seat = new Vector3(-0.065, 0.025, 0);
+    const seat = CUP_SEAT;
     for (let tick = 0; tick < 120; tick++) {
       physics.step();
       assert.ok(localBall().distanceTo(seat) < 0.003, 'The caught ball must follow the ken while its grip moves and turns.');
@@ -126,7 +126,7 @@ test('a caught ball follows a moving grip, then resumes physical motion on relea
 test('fast cup impact does not immediately become a successful catch', async () => {
   await withPhysics(physics => {
     turnBigCupUp(physics);
-    placeBall(physics, new Vector3(-0.075, 0.025, 0), new Vector3(0, -3, 0));
+    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.010, 0, 0)), new Vector3(0, -3, 0));
     for (let tick = 0; tick < 5; tick++) physics.step();
     assert.equal(physics.caught, null);
   });
@@ -135,7 +135,7 @@ test('fast cup impact does not immediately become a successful catch', async () 
 test('passing through the cup region sideways does not score', async () => {
   await withPhysics(physics => {
     turnBigCupUp(physics);
-    placeBall(physics, new Vector3(-0.08, 0.025, 0), new Vector3(3, -0.1, 0));
+    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(3, -0.1, 0));
     for (let tick = 0; tick < 8; tick++) physics.step();
     assert.equal(physics.caught, null);
   });
@@ -145,7 +145,7 @@ test('proximity above a cup cannot score without solid contact', async () => {
   await withPhysics(physics => {
     physics.world.gravity = zero;
     turnBigCupUp(physics);
-    placeBall(physics, new Vector3(-0.08, 0.025, 0));
+    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)));
     physics.step();
     assert.equal(physics.caught, null);
   });
@@ -154,7 +154,7 @@ test('proximity above a cup cannot score without solid contact', async () => {
 test('a sideways cup does not catch a ball that overlaps its seat', async () => {
   await withPhysics(physics => {
     // With the ken upright, the big cup opens sideways along its local -X axis.
-    placeBall(physics, new Vector3(-0.065, 0.025, 0));
+    placeBall(physics, CUP_SEAT.clone());
     for (let tick = 0; tick < 12; tick++) physics.step();
     assert.equal(physics.caught, null);
   });
@@ -162,12 +162,12 @@ test('a sideways cup does not catch a ball that overlaps its seat', async () => 
 
 test('slow spike entry catches only with the hole pointing toward the spike', async () => {
   await withPhysics(physics => {
-    placeBall(physics, new Vector3(0, 0.112, 0), new Vector3(0, -0.12, 0));
+    placeBall(physics, SPIKE_SEAT.clone().add(new Vector3(0, 0.015, 0)), new Vector3(0, -0.12, 0));
     for (let tick = 0; tick < 30; tick++) physics.step();
     assert.equal(physics.caught, 'spike');
   });
   await withPhysics(physics => {
-    placeBall(physics, new Vector3(0, 0.112, 0), new Vector3(0, -0.12, 0),
+    placeBall(physics, SPIKE_SEAT.clone().add(new Vector3(0, 0.015, 0)), new Vector3(0, -0.12, 0),
       new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI));
     for (let tick = 0; tick < 30; tick++) physics.step();
     assert.equal(physics.caught, null);
@@ -178,7 +178,7 @@ test('reset releases catches and restores the initial reproducible pose', async 
   await withPhysics(physics => {
     const original = new Vector3().copy(physics.ball.translation());
     turnBigCupUp(physics);
-    placeBall(physics, new Vector3(-0.08, 0.025, 0), new Vector3(0, -0.1, 0));
+    placeBall(physics, CUP_SEAT.clone().add(new Vector3(-0.015, 0, 0)), new Vector3(0, -0.1, 0));
     for (let tick = 0; tick < 30; tick++) physics.step();
     assert.equal(physics.caught, 'cup');
     physics.reset();

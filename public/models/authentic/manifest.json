@@ -1,0 +1,83 @@
+{
+  "source": "https://www.printables.com/model/150764-kendama-authentic",
+  "license": "Creative Commons — Public Domain",
+  "files": [
+    {
+      "id": "621070",
+      "name": "Ken A.stl",
+      "bytes": 1122084,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420709_910620fa-067d-4f95-b91e-74fb3dcb785e/ken-a.stl",
+      "sha256": "61B296FBC36692E7A9D6F6315B682DC65C74167A12E0155BE680B371676E42DE"
+    },
+    {
+      "id": "621068",
+      "name": "Ken B.stl",
+      "bytes": 1131684,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420711_b0cd7b3b-2fcf-4c5f-a2b2-e741d669472a/ken-b.stl",
+      "sha256": "C636DC162B4827CBE31721806C02346CEF3BACE9934E11A846A39A2BF9CB9432"
+    },
+    {
+      "id": "621071",
+      "name": "Big Cup.stl",
+      "bytes": 1367184,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420710_9fe5ae88-52b3-4f98-8c89-b3720b2f5c5a/big-cup.stl",
+      "sha256": "3C393B1F6074F54D3E00E0DF7C0A088A153210F6FC9EC790005C94CF5C550BCE"
+    },
+    {
+      "id": "621069",
+      "name": "Small Cup.stl",
+      "bytes": 1407184,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420708_53ed44a1-030d-49b7-9e5b-01d90fd0dd2a/small-cup.stl",
+      "sha256": "03DC4DD4BCDBD78CF29D88D3E659AA9674843D5EC1F463EDF98D975A28F85B43"
+    },
+    {
+      "id": "621037",
+      "name": "Bottom Cup.stl",
+      "bytes": 4036184,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420632_c0eed96a-1f9e-47fb-85c0-3752282ce384/bottom-cup.stl",
+      "sha256": "6616D2C8A0EDF18C5A0E7473461CF36BF2EB4F3CBE9B9AB1C7DF2A3347E56F42"
+    },
+    {
+      "id": "621042",
+      "name": "Spike.stl",
+      "bytes": 830584,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420643_ba52e44f-ac61-4e3f-a73b-fa1fe37d3054/spike.stl",
+      "sha256": "D41C3AF150787E1EEEFDDDE72370AF958538137AACA954E9CA8F2C86F774FABA"
+    },
+    {
+      "id": "621045",
+      "name": "Ken Full - PrusaSlicer.3mf",
+      "bytes": 2484219,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420652_9efdac78-36ca-4592-b5f4-665cf1cb5423/ken-full-prusaslicer.3mf",
+      "sha256": "7365A2D0B509183A6C62F249A1AD5A1A8E5AA1D36D23042F228DD2334E6CDA9A"
+    },
+    {
+      "id": "621047",
+      "name": "Tama - PrusaSlicer.3mf",
+      "bytes": 612837,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420659_2ebf0302-b109-4d7e-afa8-7d1c724852af/tama-prusaslicer.3mf",
+      "sha256": "D1810F38F268C3513F1D787008F04B76126EF7E03A6DFE1675023051B7D2A001"
+    },
+    {
+      "id": "621040",
+      "name": "Ken Full - Model.stl",
+      "bytes": 9697184,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420633_b3d4d3d8-5b66-47d3-9d7b-2d26ede2d0bc/ken-full-model.stl",
+      "sha256": "7BAABA5CB609B06E843A5720C00B229965687A206FD0EF37B6B61F1CC9D955A5"
+    },
+    {
+      "id": "621041",
+      "name": "Tama - Model.stl",
+      "bytes": 2273284,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420642_6041daed-885e-4a74-aec9-d6b166544713/tama-model.stl",
+      "sha256": "8FBD048142BC9697D1319090364D497AEEEC45A4ED44E77CCDAC42A591BABF81"
+    },
+    {
+      "id": "621053",
+      "name": "Holli's Kendama - Fusion360.f3d",
+      "bytes": 2950375,
+      "url": "https://files.printables.com/media/prints/150764/stls/1420674_4023d5d6-5025-4b3c-a382-5c0152eec576/hollis-kendama-fusion360.f3d",
+      "sha256": "DBF48609593ADA09C1BE2C51906DC48373626498CC1C28AC4BA3D80762B9B939"
+    }
+  ]
+}

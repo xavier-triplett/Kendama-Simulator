@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { loadAuthenticModel } from './authentic-model';
+import { KEN_ANCHOR, BALL_ANCHOR } from './physics';
 
 type Position = { x: number; y: number; z: number };
 type Rotation = Position & { w: number };
@@ -48,8 +50,8 @@ export class KendamaScene {
     this.scene.background = new THREE.Color(0xe8e6df);
     this.scene.fog = new THREE.Fog(0xe8e6df, 3.6, 8);
     this.camera = new THREE.OrthographicCamera(-1, 1, 0.55, -0.55, 0.01, 15);
-    this.camera.position.set(0.8, 0.65, 2.4);
-    this.camera.lookAt(0, 0.40, 0);
+    this.camera.position.set(0, 0.45, 2.4);
+    this.camera.lookAt(0, 0.45, 0);
 
     this.scene.add(new THREE.HemisphereLight(0xf9fbff, 0x8b7963, 2.1));
     const key = new THREE.DirectionalLight(0xfff2df, 3.5);
@@ -79,154 +81,22 @@ export class KendamaScene {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    this.buildKen();
-    this.buildBall();
     this.buildRope();
     this.scene.add(this.ken, this.ball);
     this.resize();
   }
 
-  private buildKen(): void {
-    const grain = this.woodTexture();
-    const wood = new THREE.MeshPhysicalMaterial({
-      color: 0xe0be8e, roughness: 0.48, map: grain,
-      clearcoat: 0.15, clearcoatRoughness: 0.55,
-    });
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.ken.add(mesh);
-      return mesh;
-    };
-
-    // Two continuous turned parts follow the authentic kendama silhouette.
-    // Coordinates below are [radius, axial position], in meters.
-    // This shaft includes a hollow downward-facing base cup and the spike.
-    const handle: [number, number][] = [];
-    for (let i = 0; i <= 12; i++) {
-      const t = i / 12;
-      handle.push([0.016 * t, -0.072 - 0.008 * t * t]);
+  static async create(container: HTMLElement): Promise<KendamaScene> {
+    const scene = new KendamaScene(container);
+    try {
+      const model = await loadAuthenticModel(scene.ballMaterial);
+      scene.ken.add(model.ken);
+      scene.ball.add(model.tama);
+      return scene;
+    } catch (error) {
+      scene.dispose();
+      throw error;
     }
-    handle.push(
-      [0.0167, -0.080], [0.0182, -0.080], [0.0188, -0.0796],
-      [0.0190, -0.0790], [0.0190, -0.0745],
-      [0.0189, -0.0730], [0.0185, -0.071],
-      [0.0180, -0.069], [0.0171, -0.066],
-      [0.0158, -0.062], [0.0142, -0.057],
-      [0.0128, -0.051], [0.0115, -0.044],
-      [0.0103, -0.036], [0.0094, -0.029], [0.0090, -0.025],
-      [0.0090, -0.021], [0.0093, -0.017], [0.0100, -0.012],
-      [0.0111, -0.007], [0.0123, -0.002],
-      [0.0130, 0.001], [0.0135, 0.003], [0.0135, 0.005],
-      [0.0131, 0.006], [0.0114, 0.007], [0.0110, 0.009],
-      [0.0110, 0.025], [0.0106, 0.033],
-      [0.0093, 0.0365], [0.0085, 0.038],
-      [0.0079, 0.042], [0.0069, 0.048],
-      [0.0056, 0.055], [0.0042, 0.062], [0.0028, 0.069],
-      [0.0015, 0.076], [0.0006, 0.0795], [0, 0.080],
-    );
-    add(new THREE.LatheGeometry(handle.map(([radius, axial]) => new THREE.Vector2(radius, axial)), 96), wood);
-
-    // Sarado: one hourglass crosspiece, with cups opening outward along -X/+X.
-    // The big cup's 8 mm cavity runs from its rim at x=-.044 to floor x=-.036.
-    const sarado: [number, number][] = [];
-    for (let i = 0; i <= 18; i++) {
-      const t = i / 18;
-      sarado.push([0.022 * t, -0.036 - 0.008 * t * t]);
-    }
-    sarado.push(
-      [0.0227, -0.044], [0.0234, -0.0439], [0.0239, -0.0434],
-      [0.0240, -0.0428], [0.0240, -0.0405],
-      [0.0238, -0.0397], [0.0233, -0.0393],
-      [0.0233, -0.0388], [0.0235, -0.0383],
-      [0.0232, -0.0375], [0.0226, -0.0360],
-      [0.0216, -0.0335], [0.0201, -0.0305],
-      [0.0185, -0.0275], [0.0167, -0.0240],
-      [0.0148, -0.0200], [0.0130, -0.0155],
-      [0.0115, -0.011], [0.0105, -0.006], [0.0100, 0],
-      [0.0104, 0.005], [0.0113, 0.010],
-      [0.0127, 0.015], [0.0144, 0.0195],
-      [0.0162, 0.0235], [0.0178, 0.0270],
-      [0.0190, 0.0300], [0.0200, 0.0330],
-      [0.0205, 0.0345], [0.0207, 0.0353],
-      [0.0205, 0.0358], [0.0205, 0.0363],
-      [0.0209, 0.0367], [0.0210, 0.0375],
-      [0.0210, 0.0398], [0.0208, 0.0405],
-      [0.0203, 0.0409], [0.0196, 0.041], [0.0190, 0.041],
-    );
-    for (let i = 17; i >= 0; i--) {
-      const t = i / 18;
-      sarado.push([0.019 * t, 0.033 + 0.008 * t * t]);
-    }
-    const crosspiece = add(new THREE.LatheGeometry(sarado.map(([radius, axial]) => new THREE.Vector2(radius, axial)), 96), wood);
-    crosspiece.rotation.z = -Math.PI / 2;
-    crosspiece.position.y = 0.025;
-
-    // A dark string exit and a tiny cord knot make the attachment legible.
-    const exit = add(new THREE.CircleGeometry(0.0018, 20), new THREE.MeshStandardMaterial({ color: 0x55402c, roughness: 0.9 }));
-    exit.position.set(0.010, 0.025, 0.0114);
-  }
-
-  private buildBall(): void {
-    const holeAngle = Math.acos(-Math.sqrt(1 - (0.009 / 0.03) ** 2));
-    const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.03, 64, 40, 0, Math.PI * 2, 0, holeAngle), this.ballMaterial);
-    sphere.castShadow = true;
-    sphere.receiveShadow = true;
-    this.ball.add(sphere);
-    // Exposed maple bevel leads into a deep dark tunnel, rather than a painted dot.
-    const bevelProfile = [
-      new THREE.Vector2(0.0064, -0.0230),
-      new THREE.Vector2(0.0066, -0.0250),
-      new THREE.Vector2(0.0071, -0.0268),
-      new THREE.Vector2(0.0080, -0.0280),
-      new THREE.Vector2(0.0090, -Math.sqrt(0.03 ** 2 - 0.009 ** 2)),
-    ];
-    const bevel = new THREE.Mesh(new THREE.LatheGeometry(bevelProfile, 64), new THREE.MeshStandardMaterial({
-      color: 0xd0aa77, roughness: 0.62, side: THREE.DoubleSide,
-    }));
-    this.ball.add(bevel);
-    const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(0.0064, 0.0064, 0.013, 40, 1, true), new THREE.MeshStandardMaterial({
-      color: 0x503020, roughness: 1, side: THREE.BackSide,
-    }));
-    tunnel.position.y = -0.0165;
-    this.ball.add(tunnel);
-    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.0064, 32), new THREE.MeshStandardMaterial({ color: 0x22130e, roughness: 1, side: THREE.DoubleSide }));
-    hole.rotation.x = Math.PI / 2;
-    hole.position.y = -0.010;
-    this.ball.add(hole);
-    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.0019, 12, 8), new THREE.MeshStandardMaterial({ color: 0xd7c5a8, roughness: 1 }));
-    knot.position.y = 0.0305;
-    this.ball.add(knot);
-  }
-
-  private woodTexture(): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 512;
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = '#f6e7cb';
-    context.fillRect(0, 0, 256, 512);
-    // Deterministic, gentle longitudinal grain, with no image downloads.
-    for (let i = 0; i < 220; i++) {
-      const seed = Math.sin(i * 71.37) * 43758.5453;
-      const random = seed - Math.floor(seed);
-      context.strokeStyle = `rgba(118, 77, 38, ${0.02 + random * 0.095})`;
-      context.lineWidth = 0.4 + random * 0.9;
-      context.beginPath();
-      for (let y = 0; y <= 512; y += 8) {
-        const x = (i / 220) * 256 + Math.sin(y * 0.012 + i * 0.08) * (1.5 + random * 2.2);
-        if (y === 0) context.moveTo(x, y);
-        else context.lineTo(x, y);
-      }
-      context.stroke();
-    }
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.anisotropy = 4;
-    return texture;
   }
 
   private buildRope(): void {
@@ -247,8 +117,8 @@ export class KendamaScene {
   }
 
   private updateRope(): void {
-    this.anchorKen.set(0.010, 0.025, 0.008).applyQuaternion(this.ken.quaternion).add(this.ken.position);
-    this.anchorBall.set(0, 0.03, 0).applyQuaternion(this.ball.quaternion).add(this.ball.position);
+    this.anchorKen.copy(KEN_ANCHOR).applyQuaternion(this.ken.quaternion).add(this.ken.position);
+    this.anchorBall.copy(BALL_ANCHOR).applyQuaternion(this.ball.quaternion).add(this.ball.position);
     const a = this.anchorKen;
     const b = this.anchorBall;
     const distance = a.distanceTo(b);
@@ -301,7 +171,7 @@ export class KendamaScene {
   resize(): void {
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const halfHeight = Math.max(0.55, 0.40 / (width / height));
+    const halfHeight = Math.max(0.60, 0.40 / (width / height));
     this.camera.left = -halfHeight * width / height;
     this.camera.right = halfHeight * width / height;
     this.camera.top = halfHeight;

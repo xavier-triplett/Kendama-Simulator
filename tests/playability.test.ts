@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { BALL_ANCHOR, KEN_ANCHOR, createPhysics, ROPE_LENGTH } from '../src/physics';
+
+test('the string has a hard maximum length and the ball stays in the control plane', async () => {
+  const physics = await createPhysics();
+  try {
+    let maximum = 0;
+    for (let tick = 0; tick < 1200; tick++) {
+      const phase = Math.floor(tick / 18) % 4;
+      physics.target.set(phase < 2 ? -0.2 : 0.2, phase % 2 ? 0.68 : 0.24, 0);
+      physics.targetAngle = phase < 2 ? -0.45 : 0.45;
+      physics.step();
+      maximum = Math.max(maximum, physics.ropeDistance());
+      assert.equal(physics.ball.translation().z, 0);
+      assert.equal(physics.ken.translation().z, 0);
+      assert.equal(physics.ball.rotation().x, 0);
+      assert.equal(physics.ball.rotation().y, 0);
+      for (const alpha of [0.25, 0.5, 0.75]) {
+        const pose = physics.sample(alpha);
+        const kenEnd = KEN_ANCHOR.clone().applyQuaternion(pose.kenRotation).add(pose.kenPosition);
+        const ballEnd = BALL_ANCHOR.clone().applyQuaternion(pose.ballRotation).add(pose.ballPosition);
+        assert.ok(kenEnd.distanceTo(ballEnd) <= ROPE_LENGTH + 1e-6, 'Render interpolation must preserve maximum string length.');
+        assert.equal(pose.ballPosition.z, 0);
+      }
+    }
+    assert.ok(maximum <= ROPE_LENGTH + 1e-6, `String stretched to ${maximum} m`);
+  } finally { physics.dispose(); }
+});
+
+test('recorded grip movement lifts the default hanging ball into a physical cup catch', async () => {
+  const physics = await createPhysics();
+  // This fixture contains only pointer target X/Y and grip angle, one per fixed tick.
+  // Replay begins at reset; it never places, steers, or applies forces to the ball.
+  const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
+  const events: string[] = [];
+  physics.onCatch = kind => events.push(kind);
+  const startingHeight = physics.ball.translation().y;
+  let highest = startingHeight;
+  let solidContact = false;
+  try {
+    for (const [x, y, angle] of path) {
+      physics.target.set(x, y, 0);
+      physics.targetAngle = angle;
+      physics.step();
+      highest = Math.max(highest, physics.ball.translation().y);
+      for (let i = 0; i < physics.ken.numColliders(); i++) {
+        physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
+          for (let j = 0; j < manifold.numContacts(); j++) {
+            if (manifold.contactDist(j) <= 0.0008) solidContact = true;
+          }
+        });
+      }
+    }
+    assert.ok(highest > startingHeight + 0.4, 'Grip movement must physically loft the hanging ball.');
+    assert.ok(solidContact, 'The ball must hit solid ken geometry.');
+    assert.equal(physics.caught, 'cup');
+    assert.deepEqual(events, ['cup']);
+  } finally { physics.dispose(); }
+});
+
+test('the ball collides with the shaft and cannot pass through the ken', async () => {
+  const physics = await createPhysics();
+  try {
+    physics.ball.setTranslation({ x: -0.075, y: 0.425, z: 0 }, true);
+    physics.ball.setLinvel({ x: 1.2, y: 0, z: 0 }, true);
+    let contact = false;
+    let minimumXVelocity = Infinity;
+    for (let tick = 0; tick < 14; tick++) {
+      physics.step();
+      minimumXVelocity = Math.min(minimumXVelocity, physics.ball.linvel().x);
+      for (let i = 0; i < physics.ken.numColliders(); i++) {
+        physics.world.contactPair(physics.ballCollider, physics.ken.collider(i), manifold => {
+          if (manifold.numContacts() > 0) contact = true;
+        });
+      }
+      assert.ok(physics.ball.translation().x < physics.ken.translation().x, 'The ball must remain on the impact side.');
+    }
+    assert.ok(contact, 'The rigid body solver must report actual solid contact.');
+    assert.ok(minimumXVelocity < 0, 'The shaft must reverse the incoming ball velocity.');
+    assert.equal(physics.caught, null, 'A shaft collision cannot count as a catch.');
+  } finally { physics.dispose(); }
+});
+
+test('the catch demonstration replays after a catch and after arbitrary play in the same world', async () => {
+  const physics = await createPhysics();
+  const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
+  const replay = () => {
+    physics.reset();
+    for (const [x, y, angle] of path) {
+      physics.target.set(x, y, 0);
+      physics.targetAngle = angle;
+      physics.step();
+    }
+    assert.equal(physics.caught, 'cup');
+  };
+  try {
+    replay();
+    replay();
+    physics.release();
+    for (let tick = 0; tick < 240; tick++) {
+      physics.target.set(Math.sin(tick / 13) * 0.4, 0.5 + Math.cos(tick / 19) * 0.3, 0);
+      physics.targetAngle = Math.sin(tick / 17);
+      physics.step();
+    }
+    replay();
+  } finally { physics.dispose(); }
+});
