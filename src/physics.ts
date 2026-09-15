@@ -132,12 +132,39 @@ export class KendamaPhysics {
   reset() {
     this.target.set(0, 0.45, 0);
     this.targetAngle = 0;
-    this.ken.setTranslation(this.target, true);
+    // Start at the grip spring's loaded equilibrium, avoiding a downward bob
+    // as the hanging ball's weight first tensions the string.
+    const kenPosition = this.target.clone();
+    kenPosition.y -= this.ball.mass() * 9.81 / (this.ken.mass() * 1600);
+    this.ken.setTranslation(kenPosition, true);
     this.ken.setRotation(new Quaternion(), true);
     this.ken.setLinvel(new Vector3(), true);
     this.ken.setAngvel(new Vector3(), true);
     this.ken.resetForces(true);
     this.ken.resetTorques(true);
+    // Align the string attachment above the ball's center so gravity creates no
+    // pendulum swing or initial torque. Keep the string at its maximum length.
+    const ballRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
+      Math.atan2(BALL_ANCHOR.x, BALL_ANCHOR.y));
+    const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(ballRotation);
+    const anchorDepth = ballAnchor.z - KEN_ANCHOR.z;
+    const initial = kenPosition.clone().add(KEN_ANCHOR)
+      .add(new Vector3(0, -Math.sqrt(ROPE_LENGTH ** 2 - anchorDepth ** 2), anchorDepth))
+      .sub(ballAnchor);
+    initial.z = 0;
+    this.ball.setTranslation(initial, true);
+    this.ball.setRotation(ballRotation, true);
+    this.ball.setLinvel(new Vector3(), true);
+    this.ball.setAngvel(new Vector3(), true);
+    this.ball.resetForces(true);
+    this.ball.resetTorques(true);
+    this.savePrevious();
+  }
+
+  /** The recorded D demonstration has its own preset; player reset stays still. */
+  resetDemo() {
+    this.reset();
+    this.ken.setTranslation(this.target, true);
     const anchorDepth = BALL_ANCHOR.z - KEN_ANCHOR.z;
     const initial = this.target.clone().add(KEN_ANCHOR)
       .add(new Vector3(0.16, -Math.sqrt(ROPE_LENGTH ** 2 - 0.16 ** 2 - anchorDepth ** 2), anchorDepth))
@@ -145,10 +172,6 @@ export class KendamaPhysics {
     initial.z = 0;
     this.ball.setTranslation(initial, true);
     this.ball.setRotation(new Quaternion(), true);
-    this.ball.setLinvel(new Vector3(), true);
-    this.ball.setAngvel(new Vector3(), true);
-    this.ball.resetForces(true);
-    this.ball.resetTorques(true);
     this.savePrevious();
   }
 

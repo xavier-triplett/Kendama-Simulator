@@ -234,3 +234,38 @@ test('reset after cup contact preserves only the string and restores the initial
     assert.equal(new Vector3().copy(physics.ball.linvel()).length(), 0);
   });
 });
+
+
+test('reset starts motionless below the ken and stays still until the grip moves', async () => {
+  await withPhysics(physics => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        for (let tick = 0; tick < 120; tick++) drive(physics, tick);
+        physics.reset();
+      }
+      const start = new Vector3().copy(physics.ball.translation());
+      assert.ok(Math.abs(start.x - physics.ken.translation().x) < 1e-7);
+      assert.ok(start.y < physics.ken.translation().y);
+      for (const body of [physics.ken, physics.ball]) {
+        assert.equal(new Vector3().copy(body.linvel()).length(), 0);
+        assert.equal(new Vector3().copy(body.angvel()).length(), 0);
+      }
+      assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
+      for (const alpha of [0, 0.5, 1]) {
+        assert.ok(physics.sample(alpha).ballPosition.distanceTo(start) < 1e-7,
+          'Reset must also discard the previous rendered swing.');
+      }
+      for (let tick = 0; tick < 600; tick++) {
+        physics.step();
+        assert.ok(new Vector3().copy(physics.ball.translation()).distanceTo(start) < 0.0001,
+          'An untouched reset must remain still within a tenth of a millimeter.');
+        assert.ok(new Vector3().copy(physics.ball.linvel()).length() < 0.0002);
+        assertFreeContact(physics);
+      }
+      physics.target.x += 0.15;
+      for (let tick = 0; tick < 60; tick++) physics.step();
+      assert.ok(new Vector3().copy(physics.ball.translation()).distanceTo(start) > 0.01,
+        'The ball must respond freely as soon as the player moves the grip.');
+    }
+  });
+});

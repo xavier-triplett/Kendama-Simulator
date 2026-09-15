@@ -33,7 +33,9 @@ test('the string has a hard maximum length and the ball stays in the control pla
 test('recorded grip movement lofts the hanging ball into solid ken contact without attaching it', async () => {
   const physics = await createPhysics();
   // This fixture contains only pointer target X/Y and grip angle, one per fixed tick.
-  // Replay begins at reset; it never places, steers, or applies forces to the ball.
+  // D uses its explicit demonstration setup; normal R reset starts vertically at rest.
+  // After that setup, replay never places, steers, or applies forces to the ball.
+  physics.resetDemo();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
   const startingHeight = physics.ball.translation().y;
   let highest = startingHeight;
@@ -95,7 +97,7 @@ test('the demonstration replays after contact and arbitrary play without accumul
   const physics = await createPhysics();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
   const replay = () => {
-    physics.reset();
+    physics.resetDemo();
     for (const [x, y, angle] of path) {
       physics.target.set(x, y, 0);
       physics.targetAngle = angle;
