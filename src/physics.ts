@@ -23,6 +23,10 @@ export const BALL_ANCHOR = new Vector3(0.00010475, 0.02959385, 0.00000020);
 const AIR_DENSITY = 1.225;
 const BALL_DRAG_COEFFICIENT = 0.47;
 const BALL_DRAG = 0.5 * AIR_DENSITY * BALL_DRAG_COEFFICIENT * Math.PI * BALL_RADIUS ** 2;
+// Effective cord/attachment losses while loaded, in inverse seconds.
+const TAUT_SWING_DAMPING = 0.8;
+const TAUT_TUMBLE_DAMPING = 0.8;
+const TAUT_DISTANCE_TOLERANCE = 0.0001;
 const UP = new Vector3(0, 1, 0);
 export const CUP_RIM = new Vector3(...DIM.bigCupRim);
 const CUP_NORMAL = new Vector3(-1, 0, 0);
@@ -351,6 +355,7 @@ export class KendamaPhysics {
           || (b === this.ken.handle && a === this.ball.handle)) this.lastStepHadKenContact = true;
       });
       this.limitRope();
+      this.dampTautSwing(dt);
     }
     this.world.timestep = STEP;
   }
@@ -380,6 +385,31 @@ export class KendamaPhysics {
     const direction = delta.divideScalar(distance);
     const excess = distance - allowed;
     this.ball.setTranslation(vec(this.ball.translation()).addScaledVector(direction, -excess), true);
+  }
+
+  private dampTautSwing(dt: number) {
+    const anchor = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation())).add(vec(this.ken.translation()));
+    const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(quat(this.ball.rotation())).add(vec(this.ball.translation()));
+    const direction = ballAnchor.clone().sub(anchor);
+    if (direction.length() < ROPE_LENGTH - TAUT_DISTANCE_TOLERANCE) return;
+    if (!this.spatial) direction.z = 0;
+    direction.normalize();
+    const anchorVelocity = vec(this.ken.raw.velocityAtPoint(toPhysicsVector(anchor)))
+      .divideScalar(PHYSICS_UNITS_PER_METER);
+    const relativeVelocity = vec(this.ball.linvel()).sub(anchorVelocity);
+    // Dissipate the swing at the center of mass without imposing ball rotation.
+    // Rapier already removes outward attachment velocity through its rope impulse.
+    const tangent = relativeVelocity.addScaledVector(direction, -relativeVelocity.dot(direction));
+    const loss = -Math.expm1(-TAUT_SWING_DAMPING * dt);
+    this.ball.applyImpulse(tangent.multiplyScalar(-this.ball.mass() * loss), true);
+    // A loaded attachment resists tumbling across the cord. Spin about the
+    // attachment axis stays free; the ball's inertia is spherical.
+    const attachmentAxis = BALL_ANCHOR.clone().applyQuaternion(quat(this.ball.rotation())).normalize();
+    const spin = vec(this.ball.angvel());
+    const tumble = spin.clone().addScaledVector(attachmentAxis, -spin.dot(attachmentAxis));
+    spin.addScaledVector(tumble, Math.expm1(-TAUT_TUMBLE_DAMPING * dt));
+    if (!this.spatial) { spin.x = 0; spin.y = 0; }
+    this.ball.setAngvel(spin, true);
   }
 
   sample(alpha: number) {

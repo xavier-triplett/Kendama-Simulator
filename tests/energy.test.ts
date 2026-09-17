@@ -16,6 +16,39 @@ function mechanicalEnergy(physics: KendamaPhysics) {
     + 0.5 * inertia * physics.ball.angvel().z ** 2;
 }
 
+for (const spatial of [false, true]) {
+  test(`a light hand shake settles with the string loaded in ${spatial ? '3D' : 'plane'} mode`, async () => {
+    const physics = await createPhysics(1.3644);
+    try {
+      physics.setSpatialMode(spatial);
+      const grip = new GripMotion();
+      grip.reset(physics.target, physics.targetAngle);
+      const origin = physics.target.clone();
+      let earlySpeed = 0;
+      let lateSpeed = 0;
+      let contacts = 0;
+      for (let tick = 0; tick < 1200; tick++) {
+        const shake = tick < 240 ? 0.02 * Math.sin(2 * Math.PI * 2 * tick * STEP) : 0;
+        grip.target.copy(origin);
+        grip.target.x += shake;
+        if (spatial) grip.target.z += shake * 0.5;
+        grip.advance(STEP);
+        physics.target.copy(grip.position);
+        physics.step();
+        const speed = new Vector3().copy(physics.ball.linvel()).length();
+        if (tick >= 240 && tick < 360) earlySpeed = Math.max(earlySpeed, speed);
+        if (tick >= 1080) lateSpeed = Math.max(lateSpeed, speed);
+        if (physics.lastStepHadKenContact) contacts++;
+        assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
+      }
+      assert.equal(contacts, 0, 'The settling must come from cord losses, not collisions.');
+      assert.ok(earlySpeed > 0.02, 'Stopping the hand must leave a natural residual swing.');
+      assert.ok(lateSpeed < 0.006 && lateSpeed < earlySpeed * 0.1,
+        `After eight seconds the shake still moves at ${lateSpeed} m/s (initially ${earlySpeed}).`);
+    } finally { physics.dispose(); }
+  });
+}
+
 test('erratic grip movement followed by a stationary grip cannot create ball energy', async () => {
   const physics = await createPhysics();
   const grip = new GripMotion();

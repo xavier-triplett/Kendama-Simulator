@@ -94,8 +94,11 @@ test('an off-center taut string shares its impulse between ball translation and 
     const expectedSpin = attachment.x * impulse / inertia;
     physics.step();
     assert.ok(Math.abs(physics.ball.linvel().y - expectedVelocity) < 0.001);
-    assert.ok(Math.abs(physics.ball.angvel().z - expectedSpin) < 0.02,
-      'String tension must rotate the off-center attachment without a separate spin assist.');
+    // The analytical impulse precedes cord losses. Over one tick they may
+    // remove less than one percent of the resulting spin, but never add it.
+    assert.ok(physics.ball.angvel().z > expectedSpin * 0.99
+      && physics.ball.angvel().z <= expectedSpin + 0.002,
+      'String tension must transfer the predicted angular impulse before cord damping.');
     assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
     const finalEnergy = 0.5 * mass * vector(physics.ball.linvel()).lengthSq()
       + 0.5 * inertia * vector(physics.ball.angvel()).lengthSq();
