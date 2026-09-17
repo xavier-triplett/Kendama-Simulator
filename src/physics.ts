@@ -209,20 +209,29 @@ export class KendamaPhysics {
     this.reset();
   }
 
-  reset() {
+  reset(angle = 0, pitch = 0, yaw = 0) {
     this.target.set(0, this.resetHeight, 0);
-    this.targetAngle = this.targetPitch = this.targetYaw = 0;
+    this.targetAngle = angle;
+    this.targetPitch = pitch;
+    this.targetYaw = yaw;
     const kenPosition = this.target.clone();
+    const kenRotation = this.targetRotation();
     this.ken.setTranslation(kenPosition, true);
     this.ken.setNextKinematicTranslation(kenPosition);
-    this.ken.setNextKinematicRotation(new Quaternion());
-    this.ken.setRotation(new Quaternion(), true);
+    this.ken.setNextKinematicRotation(kenRotation);
+    this.ken.setRotation(kenRotation, true);
     this.ken.setLinvel(new Vector3(), true);
     this.ken.setAngvel(new Vector3(), true);
     this.ken.resetForces(true);
     this.ken.resetTorques(true);
     this.resetBall();
     this.savePrevious();
+  }
+
+  private targetRotation() {
+    if (this.spatial) return new Quaternion().setFromEuler(
+      new Euler(this.targetPitch, this.targetYaw, this.targetAngle, 'YXZ'));
+    return new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.targetAngle);
   }
 
   /** Stop the tama below the current grip without moving or rotating the ken. */
@@ -323,9 +332,7 @@ export class KendamaPhysics {
     // The player's grip prescribes the ken's pose. Rapier derives its contact
     // velocity from that motion, while impacts and string tension affect only
     // the dynamic ball. An untouched target cannot drift under the ball's load.
-    const rotation = this.spatial
-      ? new Quaternion().setFromEuler(new Euler(this.targetPitch, this.targetYaw, this.targetAngle, 'YXZ'))
-      : new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.targetAngle);
+    const rotation = this.targetRotation();
     this.lastSubsteps = this.requiredSubsteps(rotation);
     const dt = STEP / this.lastSubsteps;
     this.world.timestep = dt;

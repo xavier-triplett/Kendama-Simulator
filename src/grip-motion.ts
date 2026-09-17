@@ -8,11 +8,11 @@ export const MAX_GRIP_SPEED = 3.5;
 export const MAX_GRIP_ACCELERATION = 60;
 export const MAX_GRIP_ANGULAR_SPEED = 8;
 
-function smooth(value: number, velocity: number, target: number, dt: number): [number, number] {
+function smooth(value: number, velocity: number, target: number, dt: number, response = RESPONSE): [number, number] {
   const offset = value - target;
-  const c = velocity + RESPONSE * offset;
-  const decay = Math.exp(-RESPONSE * dt);
-  return [target + (offset + c * dt) * decay, (velocity - RESPONSE * c * dt) * decay];
+  const c = velocity + response * offset;
+  const decay = Math.exp(-response * dt);
+  return [target + (offset + c * dt) * decay, (velocity - response * c * dt) * decay];
 }
 
 export class GripMotion {
@@ -54,16 +54,20 @@ export class GripMotion {
     this.pitchVelocity = this.yawVelocity = 0;
   }
 
-  advance(dt: number) {
+  advance(dt: number, angularSpeedScale = 1) {
     if (dt <= 0) return;
     const previous = this.position.clone();
     const oldAngles = new Vector3(this.angle, this.pitch, this.yaw);
     for (const axis of ['x', 'y', 'z'] as const) {
       [this.position[axis], this.velocity[axis]] = smooth(this.position[axis], this.velocity[axis], this.target[axis], dt);
     }
-    [this.angle, this.angularVelocity] = smooth(this.angle, this.angularVelocity, this.targetAngle, dt);
-    [this.pitch, this.pitchVelocity] = smooth(this.pitch, this.pitchVelocity, this.targetPitch, dt);
-    [this.yaw, this.yawVelocity] = smooth(this.yaw, this.yawVelocity, this.targetYaw, dt);
+    const angularResponse = RESPONSE * angularSpeedScale;
+    [this.angle, this.angularVelocity] = smooth(
+      this.angle, this.angularVelocity, this.targetAngle, dt, angularResponse);
+    [this.pitch, this.pitchVelocity] = smooth(
+      this.pitch, this.pitchVelocity, this.targetPitch, dt, angularResponse);
+    [this.yaw, this.yawVelocity] = smooth(
+      this.yaw, this.yawVelocity, this.targetYaw, dt, angularResponse);
     // A cursor jump must not command a supersonic hand. Bound the user's grip,
     // preserving the ball's ordinary collision response and free momentum.
     const displacement = this.position.clone().sub(previous);
@@ -87,8 +91,9 @@ export class GripMotion {
     // Euler axes can reinforce one another when pitched. The sum of their
     // absolute turns bounds the actual orientation change at every pose.
     const turnBound = Math.abs(turn.x) + Math.abs(turn.y) + Math.abs(turn.z);
-    if (turnBound > MAX_GRIP_ANGULAR_SPEED * dt) {
-      turn.multiplyScalar(MAX_GRIP_ANGULAR_SPEED * dt / turnBound);
+    const maximumTurn = MAX_GRIP_ANGULAR_SPEED * angularSpeedScale * dt;
+    if (turnBound > maximumTurn) {
+      turn.multiplyScalar(maximumTurn / turnBound);
       this.angle = oldAngles.x + turn.x;
       this.pitch = oldAngles.y + turn.y;
       this.yaw = oldAngles.z + turn.z;

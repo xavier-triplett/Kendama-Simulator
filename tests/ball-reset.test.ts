@@ -19,6 +19,24 @@ function assertFreeBall(physics: KendamaPhysics) {
   });
 }
 
+test('oriented reset starts motionless with the requested receiver presented', async () => {
+  const physics = await createPhysics();
+  try {
+    const angle = -Math.PI / 2;
+    physics.reset(angle);
+    const expected = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), angle);
+    assert.equal(physics.targetAngle, angle);
+    assert.ok(new Quaternion().copy(physics.ken.rotation()).angleTo(expected) < 1e-10);
+    assert.ok(new Quaternion().copy(physics.ken.nextRotation()).angleTo(expected) < 1e-10);
+    const start = vector(physics.ball.translation());
+    assert.equal(vector(physics.ball.linvel()).length(), 0);
+    assert.equal(vector(physics.ball.angvel()).length(), 0);
+    assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
+    for (let tick = 0; tick < 240; tick++) physics.step();
+    assert.ok(vector(physics.ball.translation()).distanceTo(start) < 0.0001);
+  } finally { physics.dispose(); }
+});
+
 test('ball-only reset preserves a moved and rotated ken and stops the swing immediately', async () => {
   const physics = await createPhysics();
   try {
