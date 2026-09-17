@@ -19,6 +19,7 @@ export class KendamaScene {
   private readonly kenBounds: THREE.Vector3[] = [];
   private readonly framePoints = Array.from({ length: 16 }, () => new THREE.Vector3());
   private readonly desiredCameraTarget = new THREE.Vector3();
+  private readonly cameraOffset = new THREE.Vector3();
   private cameraDistance = 1.05;
   private frameTop = 1;
   private frameBottom = 1;
@@ -201,14 +202,35 @@ export class KendamaScene {
     const count = this.framePoints.length + this.rope.points.length;
     const pointAt = (index: number) => index < this.framePoints.length
       ? this.framePoints[index] : this.rope.points[index - this.framePoints.length];
-    // Only the held ken controls the view center. A swinging ball must never
-    // appear to drag the grip around; reserve space below it for the string.
-    this.desiredCameraTarget.copy(this.ken.position).addScaledVector(this.cameraUp, -0.12);
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
-    const follow = this.cameraFramed ? 1 - Math.exp(-5 * dt) : 1;
-    this.cameraTarget.lerp(this.desiredCameraTarget, follow);
-
     const tangent = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    // A dead zone lets the hand move against a stable background. Once it
+    // leaves that region, the camera follows only the excess distance.
+    const focus = this.desiredCameraTarget.copy(this.ken.position).addScaledVector(this.cameraUp, -0.12);
+    if (!this.cameraFramed) this.cameraTarget.copy(focus);
+    else {
+      const halfHeight = this.cameraDistance * tangent;
+      const horizontalLimit = halfHeight * this.camera.aspect * 0.22;
+      const verticalLimit = halfHeight * 0.18;
+      const depthLimit = 0.1;
+      this.cameraOffset.copy(focus).sub(this.cameraTarget);
+      const horizontal = this.cameraOffset.x;
+      const vertical = this.cameraOffset.dot(this.cameraUp);
+      const depth = this.cameraOffset.dot(this.cameraDirection);
+      this.desiredCameraTarget.copy(this.cameraTarget);
+      if (Math.abs(horizontal) > horizontalLimit) {
+        this.desiredCameraTarget.x += horizontal - Math.sign(horizontal) * horizontalLimit;
+      }
+      if (Math.abs(vertical) > verticalLimit) {
+        this.desiredCameraTarget.addScaledVector(this.cameraUp,
+          vertical - Math.sign(vertical) * verticalLimit);
+      }
+      if (Math.abs(depth) > depthLimit) {
+        this.desiredCameraTarget.addScaledVector(this.cameraDirection, depth - Math.sign(depth) * depthLimit);
+      }
+      this.cameraTarget.lerp(this.desiredCameraTarget, 1 - Math.exp(-3 * dt));
+    }
+
     let distance = Math.max(0.68 / (2 * tangent), 0.24 / (2 * tangent * this.camera.aspect));
     const centerY = this.cameraTarget.dot(this.cameraUp);
     const centerDepth = this.cameraTarget.dot(this.cameraDirection);
@@ -223,11 +245,9 @@ export class KendamaScene {
         depth + (Math.abs(y) + 0.075) / (tangent * verticalRoom),
         depth + (Math.abs(point.x - this.cameraTarget.x) + 0.075) / (tangent * this.camera.aspect));
     }
+    // Reframe after resets and resizes, then keep a constant visual scale
+    // throughout the trick so identical pointer deltas remain predictable.
     if (!this.cameraFramed) this.cameraDistance = distance;
-    else {
-      const zoomRate = distance > this.cameraDistance ? 12 : 1.5;
-      this.cameraDistance = THREE.MathUtils.lerp(this.cameraDistance, distance, 1 - Math.exp(-zoomRate * dt));
-    }
     this.cameraFramed = true;
     this.positionCamera();
   }
