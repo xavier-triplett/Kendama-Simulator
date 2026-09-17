@@ -2,6 +2,7 @@
 :root { font-family: Inter, 'Segoe UI', sans-serif; color: #303536; background: #bfc3c7; font-synthesis: none; }
 body { margin: 0; overflow: hidden; }
 #app { width: 100vw; height: 100dvh; touch-action: none; cursor: grab; }
+#app:focus { outline: none; }
 #app.dragging { cursor: grabbing; }
 canvas { display: block; width: 100%; height: 100%; }
 .identity, .controls, #status, footer { position: fixed; pointer-events: none; }
@@ -15,10 +16,17 @@ h1 span { font-size: 23px; color: #af302c; margin-left: 12px; font-weight: 500; 
 .separator { margin: 0 7px; opacity: .4; }
 kbd { display: inline-block; min-width: 18px; padding: 2px 4px; font-family: inherit; font-size: 9px; text-align: center; border: 1px solid #4445; border-radius: 3px; margin-right: 3px; }
 #status { right: 30px; top: 25px; max-width: 40%; font-size: 11px; text-align: right; letter-spacing: .02em; }
-.controls { bottom: 54px; left: 30px; padding: 16px 18px 13px; background: #f1f1eead; border: 1px solid #fff5; border-radius: 6px; backdrop-filter: blur(10px); width: 500px; }
+.practice-panel { position: fixed; z-index: 2; right: 30px; top: 58px; display: flex; align-items: end; gap: 8px; padding: 9px 10px; background: #f1f1eead; border: 1px solid #fff5; border-radius: 6px; backdrop-filter: blur(10px); }
+.practice-panel label { display: grid; gap: 3px; font-size: 8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.practice-panel select, .practice-panel button { height: 27px; color: inherit; background: #ffffff78; border: 1px solid #4444; border-radius: 4px; font: inherit; font-size: 10px; }
+.practice-panel select { min-width: 92px; padding: 0 24px 0 7px; }
+.practice-panel button { padding: 0 10px; cursor: pointer; }
+.practice-panel button:disabled { cursor: default; opacity: .45; }
+#attempts { min-width: 54px; padding-bottom: 6px; font-size: 9px; opacity: .7; }
+.controls { bottom: 54px; left: 30px; padding: 16px 18px 13px; background: #f1f1eead; border: 1px solid #fff5; border-radius: 6px; backdrop-filter: blur(10px); width: 300px; }
 .control-heading { display: flex; align-items: center; justify-content: space-between; font-size: 8px; letter-spacing: .13em; font-weight: 750; }
 .control-heading > span:last-child { font-weight: 400; letter-spacing: 0; opacity: .6; }
-.control-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 15px; }
+.control-columns { margin-top: 15px; }
 h2 { font-size: 8px; letter-spacing: .12em; margin: 0 0 8px; opacity: .5; }
 dl { margin: 0; font-size: 10px; line-height: 1.7; }
 dl div { margin-bottom: 4px; }
@@ -33,11 +41,11 @@ footer { bottom: 20px; left: 30px; right: 30px; display: flex; justify-content: 
   h1 { font-size: 27px; }
   .controls { left: 20px; width: 255px; padding: 12px 14px; }
   .control-columns { grid-template-columns: 1fr; margin-top: 10px; }
-  .gamepad-help { display: none; }
   dl { font-size: 9px; }
   .quick-keys { flex-wrap: wrap; gap: 7px 12px; }
   footer { left: 20px; right: 20px; }
   #status { right: 20px; top: 19px; max-width: 40%; }
+  .practice-panel { right: 20px; top: 50px; }
 }
 @media (max-height: 600px) {
   .controls { bottom: 43px; padding: 10px 14px; }
@@ -51,4 +59,8 @@ footer { bottom: 20px; left: 30px; right: 30px; display: flex; justify-content: 
   .compact-guide { display: block; font-size: 9px; line-height: 1.7; margin: 7px 0 0; opacity: .75; }
   .quick-keys { border: 0; margin-top: 9px; padding-top: 0; }
   #status { top: 132px; right: 20px; left: 20px; max-width: none; text-align: left; font-size: 10px; }
+  .practice-panel { top: 78px; left: 20px; right: 20px; align-items: end; }
+  .practice-panel select { min-width: 0; width: 100%; }
+  .practice-panel label { flex: 1; }
+  #attempts { display: none; }
 }

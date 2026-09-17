@@ -7,7 +7,7 @@ export class ImpactAudio {
   private previous: { x: number; y: number; z: number } | null = null;
   private elapsedSinceImpact = 1;
 
-  /** Call from a pointer, keyboard, or gamepad gesture. */
+  /** Call from a pointer or keyboard gesture. */
   unlock(): void {
     if (typeof globalThis.AudioContext !== 'function') return;
     try {

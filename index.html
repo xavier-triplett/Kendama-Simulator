@@ -7,7 +7,7 @@
     <title>Kendama — Playground</title>
   </head>
   <body>
-    <main id="app" aria-label="Interactive kendama physics simulator"></main>
+    <main id="app" tabindex="0" aria-label="Interactive kendama physics simulator"></main>
     <header class="identity">
       <div class="eyebrow">A LITTLE PRACTICE. A LOT OF FEEL.</div>
       <h1>KENDAMA<span>遊</span></h1>
@@ -15,33 +15,48 @@
       <p><kbd>V</kbd> Change mode <span class="separator">/</span> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Speed</p>
     </header>
     <p id="status" role="status">Loading physics…</p>
+    <section class="practice-panel" aria-label="Practice settings">
+      <label>Drill
+        <select id="drill">
+          <option value="free">Free play</option>
+          <option value="big">Big cup</option>
+          <option value="small">Small cup</option>
+          <option value="base">Base cup</option>
+          <option value="spike">Spike</option>
+          <option value="big-bird">Big bird</option>
+          <option value="small-bird">Small bird</option>
+          <option value="handle-stall">Handle stall</option>
+          <option value="around-the-world">Around the world</option>
+        </select>
+      </label>
+      <label>Assist
+        <select id="assist">
+          <option value="off">Off</option>
+          <option value="low">Low</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+      <button id="demo" type="button" disabled>Demo</button>
+      <span id="attempts">Free play</span>
+    </section>
     <aside class="controls" aria-label="Game controls">
       <div class="control-heading"><span>FIND YOUR FLOW</span><span><kbd>H</kbd> Hide help</span></div>
-      <p class="compact-guide">WASD move · ← / → roll · ↑ / ↓ pitch<br>Shift + W / S depth · Shift + ← / → yaw<br>Mouse: drag to move · scroll to roll · right drag to orient</p>
+      <p class="compact-guide">Mouse drag moves and lifts · ← / → roll · ↑ / ↓ pitch<br>W spike · A big cup · S base cup · D small cup<br>Scroll to roll · right drag to orient</p>
       <div class="control-columns">
         <section>
           <h2>MOUSE & KEYS</h2>
           <dl>
-            <div><dt>Move / lift</dt><dd>W A S D · Drag</dd></div>
+            <div><dt>Move / lift</dt><dd>Mouse drag</dd></div>
             <div><dt>Roll</dt><dd>← / → · Scroll · Shift + drag</dd></div>
             <div><dt>Pitch</dt><dd>↑ / ↓ · Right drag vertically</dd></div>
             <div><dt>Yaw</dt><dd>Shift + ← / → · Right drag sideways</dd></div>
-            <div><dt>Depth</dt><dd>Shift + W / S</dd></div>
-          </dl>
-        </section>
-        <section class="gamepad-help">
-          <h2>CONTROLLER</h2>
-          <dl>
-            <div><dt>Move / lift</dt><dd>Left stick · LT / RT</dd></div>
-            <div><dt>Orient / yaw</dt><dd>Right stick · LB / RB</dd></div>
-            <div><dt>Ball / all / demo</dt><dd>A · B · X</dd></div>
-            <div><dt>Color / mode / speed</dt><dd>Y · View · Menu</dd></div>
+            <div><dt>Present receiver</dt><dd>W spike · A big · S base · D small</dd></div>
           </dl>
         </section>
       </div>
-      <div class="quick-keys"><span><kbd>B</kbd> Reset ball</span><span><kbd>R</kbd> Reset all</span><span><kbd>T</kbd> Spike demo</span><span title="Big cup → Small cup → Base cup → Spike"><kbd>F</kbd> Cup sequence</span><span title="Big bird → Small bird → Handle stall → Spike"><kbd>G</kbd> Stall sequence</span><span><kbd>C</kbd> Color</span></div>
+      <div class="quick-keys"><span><kbd>B</kbd> Reset ball</span><span><kbd>R</kbd> Reset all</span><span><kbd>C</kbd> Color</span></div>
     </aside>
-    <footer><span id="device">Mouse / keyboard · controller ready</span><span><kbd>M</kbd> <span id="sound">Sound on</span></span></footer>
+    <footer><span>Mouse / keyboard</span><span><kbd>M</kbd> <span id="sound">Sound on</span></span></footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

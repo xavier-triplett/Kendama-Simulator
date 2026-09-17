@@ -7,82 +7,219 @@ import { SPIKE_DEMO, SPATIAL_SPIKE_DEMO } from './spike-demo';
 import { FrameProfile } from './frame-profile';
 import { CupSequence } from './cup-sequence';
 import { StallSequence } from './stall-sequence';
+import { BirdDemo } from './bird-demo';
+import { CupDemo } from './cup-demo';
+import { CatchAssist, NO_ASSIST, type AssistLevel } from './catch-assist';
+import { PRACTICE_DRILLS, PracticeSession, type PracticeDrill, type PracticeDrillId } from './practice';
+import { loadPracticeBests, savePracticeBests } from './practice-storage';
+
+const practicePreset = (id: PracticeDrillId): PracticeDrill => {
+  const drill = PRACTICE_DRILLS.find(candidate => candidate.id === id);
+  if (!drill) throw new Error(`Unknown practice preset: ${id}`);
+  return drill;
+};
+const ORIENTATIONS: Partial<Record<string, PracticeDrill>> = {
+  KeyW: practicePreset('spike'),
+  KeyA: practicePreset('big'),
+  KeyS: practicePreset('base'),
+  KeyD: practicePreset('small'),
+};
+const STALL_DEMO_STAGES: Partial<Record<PracticeDrillId, readonly [number, number]>> = {
+  'handle-stall': [2, 2],
+};
+const DEMO_LOCKED_KEYS = new Set([
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyB', 'KeyV', 'KeyC', 'KeyH', 'KeyM',
+  'Digit1', 'Digit2', 'Digit3',
+]);
+const isFormControl = (target: EventTarget | null) => target instanceof HTMLElement
+  && ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName);
 
 async function main() {
   const app = document.querySelector<HTMLElement>('#app')!;
   const status = document.querySelector<HTMLElement>('#status')!;
   const mode = document.querySelector<HTMLElement>('#mode')!;
   const pace = document.querySelector<HTMLElement>('#pace')!;
-  const device = document.querySelector<HTMLElement>('#device')!;
   const soundLabel = document.querySelector<HTMLElement>('#sound')!;
+  const drillSelect = document.querySelector<HTMLSelectElement>('#drill')!;
+  const assistSelect = document.querySelector<HTMLSelectElement>('#assist')!;
+  const demoButton = document.querySelector<HTMLButtonElement>('#demo')!;
+  const attempts = document.querySelector<HTMLElement>('#attempts')!;
   const physics = await createPhysics(0.45 + 0.9144); // Raise the starting grip by three feet.
   physics.setSpatialMode(true);
   const scene = await KendamaScene.create(app);
   const audio = new ImpactAudio();
+  const assist = new CatchAssist();
+  let practiceStorage: Storage | null = null;
+  try { practiceStorage = window.localStorage; } catch { practiceStorage = null; }
+  const practice = new PracticeSession(loadPracticeBests(practiceStorage),
+    bests => { savePracticeBests(practiceStorage, bests); });
   const profile = new URLSearchParams(location.search).has('profile') ? new FrameProfile() : null;
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
-  let demoSequence: CupSequence | StallSequence | null = null;
-  let sequenceName = '';
-  let sequenceKey = '';
+  let demoSequence: CupSequence | StallSequence | BirdDemo | CupDemo | null = null;
+  let demoName = '';
   let timeScale = 1;
   let muted = false;
+  let assistTouched = false;
   let colorIndex = 0;
   const colors = [0xc42d28, 0x216e9c, 0xcca131, 0x42745a, 0x292a30];
-  const clearStatus = () => { status.textContent = ''; };
+  const clearStatus = () => { status.textContent = practice.status(); };
+  const updatePracticeHud = () => {
+    const demoActive = demoTick >= 0;
+    drillSelect.disabled = demoActive;
+    assistSelect.disabled = demoActive;
+    demoButton.disabled = !practice.active || demoActive;
+    attempts.textContent = practice.active
+      ? `Attempt ${practice.attempts} · PB ${practice.personalBest ?? '—'}` : 'Free play';
+  };
+  const setAssistLevel = (level: AssistLevel) => {
+    assist.setLevel(level);
+    assistSelect.value = level;
+  };
+  const resetPhysicsForPractice = () => physics.reset(practice.current.angle);
   const updateHud = () => {
     mode.textContent = physics.spatial ? 'FREE 3D' : 'PLANE PRACTICE';
     pace.textContent = timeScale === 1 ? 'REAL TIME' : Math.round(timeScale * 100) + '% SPEED';
     soundLabel.textContent = muted ? 'Sound off' : 'Sound on';
   };
   const cancelDemo = () => {
-    if (demoTick >= 0) { demoTick = -1; demoSequence = null; input.sync(); clearStatus(); }
+    if (demoTick < 0) return;
+    demoTick = -1;
+    demoSequence = null;
+    input.setEnabled(true);
+    updatePracticeHud();
+    clearStatus();
   };
   const input = new GripInput(app, physics, (x, y, depth) => scene.pointerToWorld(x, y, depth),
-    () => { cancelDemo(); scene.resetRope(); clearStatus(); }, () => { cancelDemo(); audio.unlock(); });
+    () => {
+      cancelDemo();
+      assist.reset();
+      practice.retry();
+      resetPhysicsForPractice();
+      input.sync();
+      scene.resetRope();
+      updatePracticeHud();
+      clearStatus();
+    }, () => { cancelDemo(); assist.reset(); audio.unlock(); clearStatus(); });
   const resetBall = () => {
     cancelDemo();
     input.stop();
-    physics.resetBall();
+    assist.reset();
+    physics.reset(physics.targetAngle, physics.targetPitch, physics.targetYaw);
+    input.sync();
+    practice.retry();
     scene.resetRope();
+    updatePracticeHud();
     clearStatus();
   };
   const resetAll = () => {
     cancelDemo();
-    physics.reset();
+    input.clearAssistOffset();
+    resetPhysicsForPractice();
     input.stop();
+    assist.reset();
+    practice.retry();
     scene.resetRope();
+    updatePracticeHud();
     clearStatus();
   };
   const changeMode = () => {
     cancelDemo();
     clearStatus();
+    input.clearAssistOffset();
     physics.setSpatialMode(!physics.spatial);
+    resetPhysicsForPractice();
     input.stop();
+    assist.reset();
+    if (!assistTouched) setAssistLevel(physics.spatial ? 'off' : 'low');
     scene.resetRope();
     updateHud();
   };
-  const startDemo = (kind: 'spike' | 'cups' | 'stalls' = 'spike') => {
-    physics.reset();
+  const selectPractice = (id: string) => {
+    const drill = PRACTICE_DRILLS.find(candidate => candidate.id === id) ?? PRACTICE_DRILLS[0];
+    cancelDemo();
+    practice.select(drill.id);
+    input.clearAssistOffset();
+    if (practice.active && physics.spatial) physics.setSpatialMode(false);
+    resetPhysicsForPractice();
     input.stop();
+    assist.setReceiver(drill.receiver);
+    if (practice.active && !assistTouched) setAssistLevel('low');
+    scene.resetRope();
+    updateHud();
+    updatePracticeHud();
+    clearStatus();
+  };
+  const startDemo = () => {
+    if (!practice.active) return;
+    const drill = practice.current;
+    practice.ignoreMotion();
+    input.clearAssistOffset();
+    physics.reset(drill.angle);
+    input.stop();
+    assist.reset();
+    input.setAssistOffset(NO_ASSIST);
     scene.resetRope();
     demoTick = 0;
-    demoSequence = kind === 'cups' ? new CupSequence(physics)
-      : kind === 'stalls' ? new StallSequence(physics) : null;
-    sequenceName = kind === 'stalls' ? 'Stall sequence' : 'Cup sequence';
-    sequenceKey = kind === 'stalls' ? 'G' : 'F';
+    input.setEnabled(false);
+    const stallStages = STALL_DEMO_STAGES[drill.id];
+    let birdDemo: BirdDemo | null = null;
+    if (drill.id === 'big-bird') birdDemo = new BirdDemo(physics, 'big');
+    if (drill.id === 'small-bird') birdDemo = new BirdDemo(physics, 'small');
+    let cupDemo: CupDemo | null = null;
+    if (drill.id === 'big' || drill.id === 'small' || drill.id === 'base') {
+      cupDemo = new CupDemo(physics, drill.id);
+    }
+    demoSequence = drill.id === 'around-the-world' ? new CupSequence(physics)
+      : stallStages !== undefined ? new StallSequence(physics, stallStages[0], stallStages[1])
+        : birdDemo ?? cupDemo;
+    demoName = drill.label;
     updateHud();
-    status.textContent = demoSequence ? `${sequenceName} · ${demoSequence.label} · move to take over`
-      : 'Spike demo · move to take over';
+    updatePracticeHud();
+    status.textContent = demoSequence ? `${demoName} demo · ${demoSequence.label}` : `${demoName} demo`;
+  };
+  const completeDemo = () => {
+    demoTick = -1;
+    demoSequence = null;
+    input.clearAssistOffset();
+    resetPhysicsForPractice();
+    assist.reset();
+    scene.resetRope();
+    input.setEnabled(true);
+    updatePracticeHud();
+    clearStatus();
   };
   const cycleColor = () => scene.setBallColor(colors[++colorIndex % colors.length]);
+  drillSelect.addEventListener('change', () => {
+    selectPractice(drillSelect.value);
+    app.focus({ preventScroll: true });
+  });
+  assistSelect.addEventListener('change', () => {
+    assistTouched = true;
+    if (assistSelect.value === 'low' || assistSelect.value === 'high') setAssistLevel(assistSelect.value);
+    else setAssistLevel('off');
+    app.focus({ preventScroll: true });
+  });
+  demoButton.addEventListener('click', () => {
+    startDemo();
+    app.focus({ preventScroll: true });
+  });
   window.addEventListener('keydown', event => {
     audio.unlock();
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isFormControl(event.target)) return;
+    if (demoTick >= 0) {
+      if (DEMO_LOCKED_KEYS.has(event.code)) event.preventDefault();
+      return;
+    }
+    const orientation = ORIENTATIONS[event.code];
+    if (orientation) {
+      event.preventDefault();
+      input.orientTo(orientation.angle);
+      if (!practice.active) assist.setReceiver(orientation.receiver);
+      clearStatus();
+    }
     if (event.code === 'KeyB') resetBall();
-    if (event.code === 'KeyT') startDemo();
-    if (event.code === 'KeyF') startDemo('cups');
-    if (event.code === 'KeyG') startDemo('stalls');
     if (event.code === 'KeyV') changeMode();
     if (event.code === 'KeyC') cycleColor();
     if (event.code === 'KeyH') document.body.classList.toggle('hide-help');
@@ -93,11 +230,11 @@ async function main() {
     updateHud();
   });
   updateHud();
+  updatePracticeHud();
   clearStatus();
   let previousTime = performance.now();
   let accumulator = 0;
   let frames = 0;
-  let lastDevice = '';
   Object.defineProperty(window, '__kendama', { value: {
     snapshot: () => ({ ready: true, frames, spatial: physics.spatial, timeScale,
       ken: { ...physics.ken.translation() }, ball: { ...physics.ball.translation() },
@@ -112,31 +249,22 @@ async function main() {
     const elapsed = (now - previousTime) / 1000;
     const frameDelta = Math.min((now - previousTime) / 1000, 0.1);
     previousTime = now;
-    const buttons = input.pollGamepad();
-    if (buttons.length) audio.unlock();
-    for (const button of buttons) {
-      if (button === 0) resetBall();
-      if (button === 1) resetAll();
-      if (button === 2) startDemo();
-      if (button === 3) cycleColor();
-      if (button === 8) changeMode();
-      if (button === 9) { timeScale = timeScale === 1 ? 0.5 : timeScale === 0.5 ? 0.75 : 1; updateHud(); }
-    }
-    const deviceText = input.controllerConnected ? 'Controller connected' : 'Mouse / keyboard · controller ready';
-    if (deviceText !== lastDevice) { device.textContent = lastDevice = deviceText; }
     accumulator += frameDelta * timeScale;
     let intervals = 0;
     while (accumulator >= STEP) {
-      if (demoTick < 0) input.step(STEP);
+      if (demoTick < 0) {
+        input.setAssistOffset(assist.step(physics, STEP));
+        input.step(STEP);
+      } else input.setAssistOffset(NO_ASSIST);
       if (demoTick >= 0) {
         if (demoSequence) {
           demoSequence.advance();
-          const label = `${sequenceName} · ${demoSequence.label} · move to take over`;
+          const label = `${demoName} demo · ${demoSequence.label}`;
           if (status.textContent !== label) status.textContent = label;
           if (demoSequence.finished || demoSequence.failed) {
             const failed = demoSequence.failed;
-            cancelDemo();
-            status.textContent = failed ? `Missed the catch · ${sequenceKey} to retry` : 'Sequence complete · your turn';
+            if (failed) startDemo();
+            else completeDemo();
           }
         } else {
           const target = physics.spatial ? SPATIAL_SPIKE_DEMO[demoTick++] : SPIKE_DEMO[demoTick++];
@@ -144,12 +272,19 @@ async function main() {
             physics.target.set(target[0], target[1] + (physics.resetHeight - 0.45), physics.spatial ? target[2] : 0);
             physics.targetAngle = physics.spatial ? target[3]! : target[2];
           } else {
-            cancelDemo();
-            status.textContent = 'Your turn · B to reset the ball';
+            completeDemo();
           }
         }
       }
       physics.step();
+      if (demoTick < 0) {
+        const previousAttempts = practice.attempts;
+        const caught = practice.observe(physics);
+        if (caught || practice.attempts !== previousAttempts) {
+          updatePracticeHud();
+          clearStatus();
+        }
+      }
       if (profile) intervals += physics.lastSubsteps;
       audio.observe(physics.ball.linvel(), physics.lastStepHadKenContact, STEP);
       accumulator -= STEP;

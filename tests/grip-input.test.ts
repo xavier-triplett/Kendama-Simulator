@@ -90,11 +90,11 @@ test('ball-reset synchronization stops queued motion while rebasing a held drag'
     'Continuing a held drag after B must use the current grip as its new origin.');
 }));
 
-test('wheel and tilt take over the final demo pose without replaying stale movement', () => withInput(({ input, physics, pointer, key, wheel, step }) => {
+test('wheel and tilt take over the final demo pose without replaying stale movement', () => withInput(({ input, physics, pointer, wheel, step }) => {
   pointer('pointerdown', 0, 0);
   pointer('pointermove', 100, 100);
   step(2);
-  key('KeyT');
+  input.stop();
   physics.target.set(0.1, 0.6, 0);
   physics.targetAngle = -Math.PI / 2;
   input.sync();
