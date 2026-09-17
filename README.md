@@ -20,41 +20,36 @@ Open the localhost URL printed by Vite. `npm run build` checks TypeScript and bu
 
 The game opens in **Free 3D**. **V** switches between full depth/rotation and **Plane Practice**, resetting the toy. Plane Practice keeps both bodies in the same XY plane for learning alignment. The ken follows your hand; the ball remains free under gravity, contact, and string tension.
 
-| Action | Mouse / keyboard | Standard controller |
-| --- | --- | --- |
-| Move / lift | WASD (W up, S down, A left, D right); drag | Left stick moves across/depth; LT lowers, RT lifts |
-| Roll | ← / →; scroll; Shift + drag | Right stick horizontally |
-| Pitch / yaw | ↑ / ↓ for pitch, Shift + ← / → for yaw; right drag | Right stick vertically; LB / RB |
-| Depth | Shift + W away / S toward you | Left stick vertically |
-| Reset ball only | B | A / bottom face button |
-| Reset all | R | B / right face button |
-| Spike demo | T | X / left face button |
-| Cup sequence: Big → Small → Base → Spike | F | — |
-| Stall sequence: Big bird → Small bird → Handle stall → Spike | G | — |
-| Ball color | C | Y / top face button |
-| Change mode | V | View / Select |
-| Practice speed | 1: 50%, 2: 75%, 3: real time | Menu / Start cycles speed |
-| Sound / help | M / H | Keyboard shortcuts |
+| Action | Mouse / keyboard |
+| --- | --- |
+| Move / lift | Mouse drag |
+| Roll | ← / →; scroll; Shift + drag |
+| Pitch / yaw | ↑ / ↓ for pitch, Shift + ← / → for yaw; right drag |
+| Present receiver | W spike, A big cup, S base cup, D small cup |
+| Reset ball and recenter the ken, preserving rotation | B |
+| Reset all | R |
+| Ball color | C |
+| Change mode | V |
+| Practice speed | 1: 50%, 2: 75%, 3: real time |
+| Sound / help | M / H |
 
-Controller labels use the standard Xbox layout; equivalent face-button positions work with other standard-mapped pads. Press a controller button with the browser focused to expose it to the browser. Plane Practice maps the left stick vertically to lift and ignores depth, pitch, and yaw.
+Drag with the mouse to move and lift the ken. WASD presents the four primary receivers in the same spatial layout as the keyboard: W spike, S base cup, A big cup, and D small cup. The arrow keys rotate the ken. Hold Shift to change ← / → from roll to yaw, then release it to return immediately.
 
-Keep your left hand on WASD and your right hand on the arrows. Hold Shift to change W / S from lift to depth and ← / → from roll to yaw; A / D and ↑ / ↓ keep their usual axes. Release Shift to return immediately. Depth, pitch, and yaw are available in Free 3D.
+The practice panel offers one-catch drills for every cup, spike, bird, and handle stall, plus Around the world. Selecting a drill or resetting presents its receiving surface immediately: each cup and spike uses the matching WASD preset, while the bird and handle-stall poses are selected internally. The ball starts hanging motionless below that pose, so the next attempt can use mouse drag alone. Resets count as attempts, and a catch is recognized only after it remains physically supported. The Demo button plays the selected drill; Around the world demonstrates Big cup → Small cup → Base cup → Spike. Low and High assist move only the commanded ken by a small, smoothly faded correction near a selected receiver; the ball remains dynamic and is never placed, steered, or attached. Plane Practice selects Low assist by default until you choose another level.
 
-Horizontal movement, lift, and depth have no fixed travel limit. The camera follows the ken between drags, with the grid and shadows following the view across the 100 m floor. The lower grip reach remains 12 cm; Plane Practice keeps depth fixed.
+W, A, S, and D smoothly present the spike, big cup, base cup, and small cup through the same grip speed and acceleration limits as all other input. They change the held ken's orientation without changing the ball.
 
-**B** stops the ball below the current ken without changing its pose. **R** restores the stationary hanging start. **T** replays a physical toss and spike landing in the current mode, using only prescribed grip targets. The 3D path moves the ken through a fixed clearance arc and beneath the ball at its hanging depth; all ball movement and orientation come from physics.
+Horizontal movement, lift, and depth have no fixed travel limit. Pointer drags capture one screen-to-world scale until release, so camera movement cannot change the meaning of a pixel midway through a gesture. The camera stays fixed during a drag, uses a dead zone before following the ken, and keeps one visual scale throughout a trick. The grid and shadows follow the view across the 100 m floor. The lower grip reach remains 12 cm; Plane Practice keeps depth fixed.
 
-**F** starts **Big cup → Small cup → Base cup → Spike** in either mode. The eight-second sequence resets once at the start, then uses uninterrupted physical tosses with a pause at each catch. It aims the receiving ken beneath the airborne ball through the normal hand smoother and holds the hand still after contact. It never places or steers the ball directly.
+**B** recenters the ken and stops the ball below it while preserving the player's rotation. **R** restores the selected drill's stationary hanging start. Demos command only the hand through the normal motion limits, and all ball movement and orientation come from physics. Move to take over any demonstration. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
 
-**G** starts **Big bird → Small bird → Handle stall → Spike** in either mode. This ten-second sequence lands the ball's opening on the upper big-cup rim, then the small-cup rim, then the rim of the horizontal base cup, before finishing on the spike. Each balance uses the model's measured bevel and bore geometry. The demo resets once, commands only the hand, and holds the ken steady after contact. Move to take over any demonstration. Slow practice changes elapsed simulation time, preserving the same gravity and collision parameters.
-
-Balance and cushion the ball using the cup's contact surface. Tilt or withdraw the support and it falls freely. There is no attachment, snapping, release control, or catch state. The white band around the hole helps read its orientation. The help panel is display-only; every action uses a quick key or controller input.
+Balance and cushion the ball using the cup's contact surface. Tilt or withdraw the support and it falls freely. There is no attachment, snapping, release control, or catch state. The white band around the hole helps read its orientation. The help panel is display-only; every action uses the mouse or a quick key.
 
 ## Gameplay reference
 
 Inspired by [Kendama Game by Philcrifo](https://philcrifo.itch.io/kendama-game), including its separated move/lift/orient controls, perspective grid and shadows, and visible ball orientation. Read-only inspection of the supplied Unreal build recovered its cooked Blueprint logic, physics configuration, mesh body settings, and material assignment. Both ken and tama use a material with **zero restitution**; rigid-body substepping is enabled with a **16-step cap**. The Blueprint smooths horizontal movement with interpolation speed 3 and lift/orientation with speed 10. Its hit handler drives sound; it does not inject a collision kick.
 
-These findings guide the browser implementation: dissipative wood impacts, continuous hand commands, and finer integration during fast motion. The reference's native maximum substep interval is 1/60 s, so its 16-step cap does not mean a constant 960 Hz simulation. Its inherited linear/angular damping is 0.01/0, and its material friction is 0.7. Browser damping, drag, and hand acceleration remain independently tuned approximations. The reference also has a scripted 5 m/s launch action; this game continues to toss using grip motion and string tension. No reference code or assets are bundled. Controller mapping is covered by synthetic input tests; physical gamepad feel still needs hands-on comparison.
+These findings guide the browser implementation: dissipative wood impacts, continuous hand commands, and finer integration during fast motion. The reference's native maximum substep interval is 1/60 s, so its 16-step cap does not mean a constant 960 Hz simulation. Its inherited linear/angular damping is 0.01/0, and its material friction is 0.7. Browser damping, drag, and hand acceleration remain independently tuned approximations. The reference also has a scripted 5 m/s launch action; this game continues to toss using grip motion and string tension. No reference code or assets are bundled.
 
 ## Model reference
 
@@ -69,7 +64,7 @@ The older hand-modeled approximation has been removed.
 - Rapier was selected over Cannon-es for its native maximum-distance rope joint, CCD, and compound convex colliders. The compat package embeds WASM and works directly with Vite. [Rapier joint API](https://rapier.rs/javascript3d/classes/JointData.html#rope).
 - The simulation has a **120 Hz public tick**, subdivided into up to **16 intervals** when a reachable contact surface or taut string attachment would move more than approximately 2 mm. Swept bounds identify possible contact with the ken or floor; relative attachment motion determines string precision. Guaranteed slack flight and spin around the string attachment use one interval. Ken targets are interpolated across the intervals; drag and rope correction use the actual substep duration. Each interval uses 12 solver iterations, four internal velocity-solver passes, and CCD on the dynamic ball. The position-controlled ken has CCD disabled: clamping it short of a commanded pose accumulated grip error and caused artificial catch-up velocities. Rendering interpolates complete public ticks; frame stalls are capped at 100 ms, and hidden tabs discard their time backlog. Contact-force events preserve short impacts for sound even when they finish between ticks.
 - Collision geometry runs internally at **100 engine units per meter** so millimeter details stay above the narrow phase's absolute numeric tolerances. An explicit SI boundary converts positions, gravity, rope length, linear impulses, density, and inertia consistently; rendering and controls still use meters. Speculative contacts extend only 0.2 mm, below the real bore clearance, so they cannot friction-lock the spike across an air gap. This prevents cup rims crossing the tama shell and becoming trapped on internal convex faces without changing friction or adding a release rule.
-- Mouse and wheel input are smoothed at the 120 Hz physics rate before moving the ken. This prevents pixel-sized input steps from becoming repeated acceleration spikes during slow movement. The short response settles precisely at the requested pose and does not react to ball forces. Grip translation is bounded to 3.5 m/s, changes in translation velocity to 60 m/s², and orientation to 8 rad/s, including combined 3D turns. The acceleration limit is an input design choice that prevents abrupt cursor reversals from prescribing roughly 50 g of hand acceleration. Ball velocity is not clamped. Controller sticks have radial dead zones and fine movement response; released controls discard queued motion. Demo poses are generated through the same grip smoother and motion limits.
+- Mouse and wheel input are smoothed at the 120 Hz physics rate before moving the ken. This prevents pixel-sized input steps from becoming repeated acceleration spikes during slow movement. The short response settles precisely at the requested pose and does not react to ball forces. Grip translation is bounded to 3.5 m/s, changes in translation velocity to 60 m/s², and orientation to 8 rad/s, including combined 3D turns. The acceleration limit is an input design choice that prevents abrupt cursor reversals from prescribing roughly 50 g of hand acceleration. Ball velocity is not clamped. Released controls discard queued motion. Demo poses are generated through the same grip smoother and motion limits.
 - The ken is a position-controlled kinematic body: the player prescribes its translation and rotation. Rapier computes its movement velocity for collisions and string tension. The ball cannot push or pull it away from that pose; the ball stays dynamic and receives all contact and string responses.
 - Near the ken, when the fixed floor is safely out of reach, each native step uses a translating reference frame moving with the grip. The ball and ken return to world coordinates immediately afterward, including collider poses and center-of-mass velocities; velocity restoration accounts for Rapier's damping order. Shared translation then needs no extra collision intervals: the same 2 mm limit applies to relative translation and both angular sweeps. Floor contact retains the ordinary world step. This avoids repeatedly sweeping the detailed hole through the spike while both travel together, with CCD and contact solving still active.
 - A **0.4 m unilateral rope** joins off-center local anchors and allows slack. After each solver step, a correction to the ball position removes numerical overextension. Interpolated render poses enforce the same maximum without shifting the held ken. No spring stretches the string. The visible string uses a persistent 24-segment chain with gravity, inertia, damping, and a floor constraint. Its anchors stay attached and its displayed length stays within 40 cm; finite solver iterations can shorten it by about 2.3 mm in the stress test. This visual chain does not apply forces to the ball or wrap around the ball and ken.
@@ -86,7 +81,7 @@ The older hand-modeled approximation has been removed.
 - `scripts/benchmark-physics.ts`, `src/frame-profile.ts`: reproducible physics benchmarks and optional browser diagnostics.
 - `src/physics-units.ts`: SI conversion at the Rapier boundary.
 - `src/translation-frame.ts`: translating contact frame with conservative floor bounds and world-motion restoration.
-- `src/input.ts`, `src/controller.ts`, and `src/grip-motion.ts`: pointer, keyboard, gamepad, and bounded grip movement.
+- `src/input.ts` and `src/grip-motion.ts`: pointer, keyboard, and bounded grip movement.
 - `src/scene.ts`: perspective camera, grid, shadows, and rendering.
 - `src/impact-audio.ts`: optional synthesized wood impacts from changing contact velocity.
 - `src/rope-visual.ts`: persistent visual string simulation.
@@ -103,10 +98,10 @@ The older hand-modeled approximation has been removed.
 - `tests/jam.test.ts`: off-center cup catches and inversions, checking the measured solid geometry, contact penetration, and gravity-driven separation.
 - `src/main.ts`: fixed-step loop, speed/mode controls, demo, and feedback.
 - `tests/impact.test.ts`, `tests/spatial.test.ts`, and `tests/spatial-demo.test.ts`: moving-ken impact energy, exact grip poses, free 3D motion, physical catches, release, and rope bounds.
-- `tests/controller.test.ts`, `tests/grip-limits.test.ts`, and `tests/input.test.ts`: dead zones, physical grip speed, subtle movement, input release, focus, and demo takeover.
+- `tests/grip-limits.test.ts` and `tests/input.test.ts`: physical grip speed, subtle movement, input release, focus, and demo takeover.
 - `src/spike-demo.ts`: reproducible grip-only toss and spike sequence.
-- `src/cup-sequence.ts`, `src/cup-transfer.ts`, `src/base-spike-transfer.ts`: F-key sequence, cup-to-cup tosses, and the final spike transfer using normal grip commands.
+- `src/cup-sequence.ts`, `src/cup-transfer.ts`, `src/base-spike-transfer.ts`: Around the world, cup-to-cup tosses, and the final spike transfer using normal grip commands.
 - `tests/cup-sequence.test.ts`: all four named catches, airborne transfers, player motion limits, repeated playback, and free separation in both modes.
 - `tests/physics.test.ts`: slack/tension, momentum, repeated flicks, replay determinism, natural cup support and separation, and reset.
 
-Free 3D permits translation and rotation on every axis. Plane Practice constrains both bodies to XY translation and Z rotation, so beginners can align catches without hidden depth drift. Touch shares the drag path; full orientation and depth controls are designed for desktop and controllers. No automatic ball aiming is applied. The optional demonstrations move the ken using the normal physical simulation. Reset restores the toy after a missed catch.
+Free 3D permits translation and rotation on every axis. Plane Practice constrains both bodies to XY translation and Z rotation, so beginners can align catches without hidden depth drift. Touch shares the drag path, and full orientation controls are designed for desktop input. No automatic ball aiming is applied. The optional demonstrations move the ken using the normal physical simulation. Reset restores the toy after a missed catch.
