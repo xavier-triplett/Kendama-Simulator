@@ -34,7 +34,7 @@ function assertCatch(p: KendamaPhysics, index: number) {
 }
 
 for (const spatial of [true, false]) {
-  test(`F sequence makes four physical catches and replays after takeover in ${spatial ? '3D' : 'plane'} mode`, async () => {
+  test(`Around the world makes four physical catches and replays after takeover in ${spatial ? '3D' : 'plane'} mode`, async () => {
     const p = await createPhysics();
     try {
       p.setSpatialMode(spatial);
@@ -82,3 +82,21 @@ for (const spatial of [true, false]) {
     } finally { p.dispose(); }
   });
 }
+
+test('individual cup demos stop after the selected catch', async () => {
+  const physics = await createPhysics();
+  try {
+    physics.setSpatialMode(false);
+    for (const finalStage of [0, 1, 2]) {
+      physics.reset();
+      const demo = new CupSequence(physics, finalStage);
+      for (let tick = 0; tick < 800 && !demo.finished && !demo.failed; tick++) {
+        demo.advance();
+        physics.step();
+      }
+      assert.equal(demo.failed, false);
+      assert.equal(demo.finished, true);
+      assert.deepEqual(demo.completedStages, CUP_SEQUENCE_LABELS.slice(0, finalStage + 1));
+    }
+  } finally { physics.dispose(); }
+});

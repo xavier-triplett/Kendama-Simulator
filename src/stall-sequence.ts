@@ -23,8 +23,11 @@ export class StallSequence {
   finished = false;
   failed = false;
 
-  constructor(private readonly physics: KendamaPhysics) {
+  constructor(private readonly physics: KendamaPhysics, private readonly finalStage = 3,
+    startStage = 0) {
+    this.stage = startStage;
     this.grip.reset(physics.target, physics.targetAngle, physics.targetPitch, physics.targetYaw);
+    if (startStage === 2) this.transfer = new HandleStallTransfer(this.physics, this.grip, true);
   }
 
   get label() { return STALL_SEQUENCE_LABELS[this.stage]; }
@@ -41,7 +44,7 @@ export class StallSequence {
         return;
       }
       this.completedStages.push(this.label);
-      if (this.stage === 3) { this.finished = true; return; }
+      if (this.stage === this.finalStage) { this.finished = true; return; }
       this.stage++;
       this.tick = 0;
       this.transfer = this.stage === 1 ? new SmallBirdTransfer(this.physics, this.grip)

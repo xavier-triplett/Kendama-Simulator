@@ -1,9 +1,9 @@
-import { Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import { BALL_ANCHOR, KEN_ANCHOR, STEP, type KendamaPhysics } from './physics';
 import { GripMotion } from './grip-motion';
 import { CupTransfer } from './cup-transfer';
 import { BaseSpikeTransfer } from './base-spike-transfer';
+import { cupSupported } from './cup-contact';
 
 export const CUP_SEQUENCE_LABELS = ['Big cup', 'Small cup', 'Base cup', 'Spike'] as const;
 const STAGE_TICKS = 240;
@@ -21,36 +21,26 @@ export class CupSequence {
   finished = false;
   failed = false;
 
-  constructor(private readonly physics: KendamaPhysics) {
+  constructor(private readonly physics: KendamaPhysics, private readonly finalStage = 3) {
     this.grip.reset(physics.target, physics.targetAngle, physics.targetPitch, physics.targetYaw);
   }
 
   get label() { return CUP_SEQUENCE_LABELS[this.stage]; }
-
-  private cupSupported(): boolean {
-    const rims = [DIM.bigCupRim, DIM.smallCupRim, DIM.bottomCupRim];
-    const normals = [new Vector3(-1, 0, 0), new Vector3(1, 0, 0), new Vector3(0, -1, 0)];
-    const rotation = new Quaternion().copy(this.physics.ken.rotation());
-    const normal = normals[this.stage].applyQuaternion(rotation);
-    const rim = new Vector3(...rims[this.stage]).applyQuaternion(rotation).add(this.physics.ken.translation());
-    const offset = new Vector3().copy(this.physics.ball.translation()).sub(rim);
-    const height = offset.dot(normal);
-    return normal.y > 0.99 && height > 0.015 && height < DIM.ballRadius
-      && offset.addScaledVector(normal, -height).length() < 0.004
-      && new Vector3().copy(this.physics.ball.linvel()).length() < 0.05
-      && this.physics.touchingKen();
-  }
 
   advance(): void {
     if (this.finished || this.failed) return;
     if (this.tick === STAGE_TICKS) {
       // Observe the final physics step before recording the completed catch.
       this.transfer?.advance();
-      const supported = this.stage === 0 ? this.cupSupported()
-        : this.transfer?.ready && (this.stage === 3 || this.cupSupported());
+      let supported: boolean;
+      if (this.stage === 3) supported = Boolean(this.transfer?.ready);
+      else {
+        const cupKind = (['big', 'small', 'base'] as const)[this.stage];
+        supported = (this.stage === 0 || Boolean(this.transfer?.ready)) && cupSupported(this.physics, cupKind);
+      }
       if (!supported) { this.failed = true; return; }
       this.completedStages.push(this.label);
-      if (this.stage === 3) { this.finished = true; return; }
+      if (this.stage === this.finalStage) { this.finished = true; return; }
       this.stage++;
       this.tick = 0;
       this.transfer = this.stage === 3
