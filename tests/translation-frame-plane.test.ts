@@ -4,6 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { TranslationFrame } from '../src/translation-frame';
 import { createMetricBody, createMetricCollider, toPhysicsVector } from '../src/physics-units';
+import { TAMA_MASS, TAMA_LINEAR_DAMPING, TAMA_ANGULAR_DAMPING, KEN_TAMA_RESTITUTION } from '../src/materials';
 
 test('repeated translated plane contacts preserve locked axes and the prescribed kinematic body', async () => {
   await RAPIER.init();
@@ -20,13 +21,13 @@ test('repeated translated plane contacts preserve locked axes and the prescribed
       .enabledTranslations(true, true, false).enabledRotations(false, false, true));
     const ball = createMetricBody(world, RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(0.015, 0.495, 0).setCcdEnabled(true).setCanSleep(false)
-      .setLinearDamping(0.045)
+      .setLinearDamping(TAMA_LINEAR_DAMPING).setAngularDamping(TAMA_ANGULAR_DAMPING)
       .enabledTranslations(true, true, false).enabledRotations(false, false, true));
     const ballCollider = createMetricCollider(world,
-      RAPIER.ColliderDesc.ball(0.03).setMass(0.065).setRestitution(0), ball);
+      RAPIER.ColliderDesc.ball(0.03).setMass(TAMA_MASS).setRestitution(KEN_TAMA_RESTITUTION), ball);
     // The support and its center of mass are displaced from the grip origin.
     const support = createMetricCollider(world, RAPIER.ColliderDesc.cuboid(0.05, 0.015, 0.025)
-      .setTranslation(0.025, 0, 0).setMass(0.05).setRestitution(0), ken);
+      .setTranslation(0.025, 0, 0).setMass(0.05).setRestitution(KEN_TAMA_RESTITUTION), ken);
     ken.recomputeMassPropertiesFromColliders();
     const frame = new TranslationFrame(world, ken, ball,
       { kenRadius: 0.105, ballRadius: 0.03, floorY: -0.32 });

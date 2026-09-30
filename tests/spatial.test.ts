@@ -172,7 +172,7 @@ test('a depth-direction impact cannot displace the held grip or amplify its pres
       physics.step();
       assert.ok(new Vector3().copy(physics.ken.translation()).distanceTo(physics.target) < 1e-6,
         'A depth impact must not clamp the prescribed hand position.');
-      contact ||= hasKenContact(physics);
+      contact ||= physics.lastStepHadKenContact || hasKenContact(physics);
       const velocity = new Vector3().copy(physics.ball.linvel());
       const spin = new Vector3().copy(physics.ball.angvel());
       maximumEnergy = Math.max(maximumEnergy,

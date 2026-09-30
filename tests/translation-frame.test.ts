@@ -6,9 +6,10 @@ import { TranslationFrame } from '../src/translation-frame';
 import { createMetricBody, createMetricCollider, toPhysicsVector } from '../src/physics-units';
 import { createPhysics, STEP } from '../src/physics';
 import { SPATIAL_SPIKE_DEMO } from '../src/spike-demo';
+import { TAMA_MASS, TAMA_LINEAR_DAMPING, TAMA_ANGULAR_DAMPING, KEN_TAMA_RESTITUTION } from '../src/materials';
 
 const dt = 1 / 120;
-async function fixture({ support = false, damping = 0.045, height = 0.45 } = {}) {
+async function fixture({ support = false, damping = TAMA_LINEAR_DAMPING, height = 0.45 } = {}) {
   await RAPIER.init();
   const world = new RAPIER.World(toPhysicsVector({ x: 0, y: -9.81, z: 0 }));
   world.timestep = dt; world.lengthUnit = 100;
@@ -16,9 +17,9 @@ async function fixture({ support = false, damping = 0.045, height = 0.45 } = {})
   const ken = createMetricBody(world, RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, height, 0));
   const ball = createMetricBody(world, RAPIER.RigidBodyDesc.dynamic()
     .setTranslation(support ? 0 : 0.09, height + 0.045, 0).setCcdEnabled(true).setCanSleep(false)
-    .setLinearDamping(damping));
-  createMetricCollider(world, RAPIER.ColliderDesc.ball(0.03).setMass(0.065).setRestitution(0), ball);
-  if (support) createMetricCollider(world, RAPIER.ColliderDesc.cuboid(0.05, 0.015, 0.05).setRestitution(0), ken);
+    .setLinearDamping(damping).setAngularDamping(TAMA_ANGULAR_DAMPING));
+  createMetricCollider(world, RAPIER.ColliderDesc.ball(0.03).setMass(TAMA_MASS).setRestitution(KEN_TAMA_RESTITUTION), ball);
+  if (support) createMetricCollider(world, RAPIER.ColliderDesc.cuboid(0.05, 0.015, 0.05).setRestitution(KEN_TAMA_RESTITUTION), ken);
   createMetricCollider(world, RAPIER.ColliderDesc.cuboid(5, 0.05, 5).setTranslation(0, -0.37, 0));
   const frame = new TranslationFrame(world, ken, ball, { kenRadius: 0.105, ballRadius: 0.03, floorY: -0.32 });
   return { world, ken, ball, frame };

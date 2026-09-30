@@ -6,6 +6,7 @@ import { MODEL_DIMENSIONS as DIM } from '../src/assembly';
 import { createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER as SCALE, toPhysicsVector } from '../src/physics-units';
 import { createTamaColliders } from '../src/tama-collider';
 import { TamaContactModel } from '../src/tama-contact';
+import { TAMA_MASS, TAMA_LINEAR_DAMPING, TAMA_ANGULAR_DAMPING, KEN_TAMA_RESTITUTION, FLOOR_RESTITUTION } from '../src/materials';
 
 const DT = 1 / 120;
 async function floorFixture(rotation = new Quaternion()) {
@@ -19,12 +20,12 @@ async function floorFixture(rotation = new Quaternion()) {
   world.integrationParameters.normalizedAllowedLinearError = 0.0001;
   world.integrationParameters.normalizedPredictionDistance = 0.0002;
   const ball = createMetricBody(world, RAPIER.RigidBodyDesc.dynamic()
-    .setCcdEnabled(true).setCanSleep(false).setLinearDamping(0.045).setAngularDamping(0.12)
-    .setAdditionalMassProperties(0.065, new Vector3(),
-      new Vector3().setScalar(0.4 * 0.065 * DIM.ballRadius ** 2), new Quaternion()));
+    .setCcdEnabled(true).setCanSleep(false).setLinearDamping(TAMA_LINEAR_DAMPING).setAngularDamping(TAMA_ANGULAR_DAMPING)
+    .setAdditionalMassProperties(TAMA_MASS, new Vector3(),
+      new Vector3().setScalar(0.4 * TAMA_MASS * DIM.ballRadius ** 2), new Quaternion()));
   const pieces = createTamaColliders(world, ball);
   createMetricCollider(world, RAPIER.ColliderDesc.cuboid(2, 0.05, 2)
-    .setTranslation(0, -0.05, 0).setFriction(0.7).setRestitution(0.18));
+    .setTranslation(0, -0.05, 0).setFriction(0.7).setRestitution(FLOOR_RESTITUTION));
   const contacts = new TamaContactModel(world, ball, pieces, []);
   ball.recomputeMassPropertiesFromColliders();
   ball.setRotation(rotation, true);
@@ -51,7 +52,7 @@ test('a vertical impact on the round shell does not invent sideways motion or sp
           `Orientation ${orientation} created a sideways kick.`);
         assert.ok(new Vector3().copy(fixture.ball.angvel()).length() < 0.04,
           `Orientation ${orientation} created spin in a centered impact.`);
-        assert.ok(Math.abs(velocity.y / -incoming - 0.09) < 0.01,
+        assert.ok(Math.abs(velocity.y / -incoming - (KEN_TAMA_RESTITUTION + FLOOR_RESTITUTION) / 2) < 0.01,
           'The normal bounce must match the combined material restitution.');
         break;
       }
@@ -108,8 +109,8 @@ test('rolling across the hole lip cannot launch the ball or add mechanical energ
       fixture.ball.setAngvel({ x: 0, y: 0, z: -direction * 0.35 / DIM.ballRadius }, true);
       const energy = () => {
         const velocity = fixture.ball.linvel(), spin = fixture.ball.angvel();
-        return 0.065 * 9.81 * fixture.ball.translation().y
-          + 0.5 * 0.065 * new Vector3().copy(velocity).lengthSq()
+        return TAMA_MASS * 9.81 * fixture.ball.translation().y
+          + 0.5 * TAMA_MASS * new Vector3().copy(velocity).lengthSq()
           + 0.5 * fixture.ball.principalInertia().x * new Vector3().copy(spin).lengthSq();
       };
       const initial = energy();

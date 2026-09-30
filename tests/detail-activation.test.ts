@@ -71,6 +71,12 @@ test('a rotated upper shell returns before a fast centered or oblique spike impa
     assert.equal(upperPieces(physics).length, 0);
     const mass = physics.ball.mass();
     const inertia = vector(physics.ball.principalInertia());
+    let restoredUpperShell = false;
+    const nativeStep = physics.world.step.bind(physics.world);
+    physics.world.step = (events, hooks) => {
+      restoredUpperShell ||= upperPieces(physics).length > 0;
+      nativeStep(events, hooks);
+    };
     for (const [pitch, yaw, tilt, speed] of [[0, 0, 0, 5], [0.45, -0.3, 0.3, 8]]) {
       physics.reset();
       physics.targetPitch = pitch;
@@ -85,8 +91,9 @@ test('a rotated upper shell returns before a fast centered or oblique spike impa
       const incoming = new Vector3(0, -1, 0).applyQuaternion(kenRotation);
       physics.ball.setLinvel(incoming.clone().multiplyScalar(speed), true);
       physics.ball.setAngvel(new Vector3(), true);
+      restoredUpperShell = false;
       physics.step();
-      assert.ok(upperPieces(physics).length > 0,
+      assert.ok(restoredUpperShell,
         'The exact upper shell must return when rotation brings it toward the spike.');
       assert.ok(physics.lastStepHadKenContact,
         'Swept activation must produce a collision during the first high-speed tick.');

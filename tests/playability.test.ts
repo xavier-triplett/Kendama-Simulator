@@ -77,14 +77,14 @@ test('recorded cup practice movement lofts the hanging ball into solid ken conta
 test('the ball collides with the shaft and cannot pass through the ken', async () => {
   const physics = await createPhysics();
   try {
-    physics.ball.setTranslation({ x: -0.075, y: 0.425, z: 0 }, true);
+    physics.ball.setTranslation({ x: -0.075, y: 0.400, z: 0 }, true);
     physics.ball.setLinvel({ x: 1.2, y: 0, z: 0 }, true);
     let contact = false;
     let minimumXVelocity = Infinity;
     for (let tick = 0; tick < 14; tick++) {
       physics.step();
       minimumXVelocity = Math.min(minimumXVelocity, physics.ball.linvel().x);
-      contact ||= hasKenContact(physics);
+      contact ||= physics.lastStepHadKenContact || hasKenContact(physics);
       assert.ok(physics.ball.translation().x < physics.ken.translation().x, 'The ball must remain on the impact side.');
     }
     assert.ok(contact, 'The rigid body solver must report actual solid contact.');

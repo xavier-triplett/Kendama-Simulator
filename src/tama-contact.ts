@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { KEN_TAMA_RESTITUTION } from './materials';
 import { Box3, Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import measured from './tama-profile.json';
@@ -97,7 +98,7 @@ export class TamaContactModel {
     private readonly liveColliders: RAPIER.Collider[], boreSensitive: readonly RAPIER.Collider[]) {
     const boreHandles = new Set(boreSensitive.map(collider => collider.handle));
     this.sphere = createMetricCollider(world, RAPIER.ColliderDesc.ball(DIM.ballRadius)
-      .setDensity(0).setFriction(0.65).setRestitution(0)
+      .setDensity(0).setFriction(0.65).setRestitution(KEN_TAMA_RESTITUTION)
       .setCollisionGroups(SMOOTH_BALL), ball);
     this.details = liveColliders.map(piece => {
       const detail = surfaceBounds(piece, false);

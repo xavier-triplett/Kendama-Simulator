@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER, toPhysicsVector } from '../src/physics-units';
+import { TAMA_MASS, KEN_TAMA_RESTITUTION, FLOOR_RESTITUTION } from '../src/materials';
 
 function near(actual: number, expected: number, tolerance: number, context: string) {
   assert.ok(Math.abs(actual - expected) < tolerance, `${context}: expected ${expected}, got ${actual}.`);
@@ -42,9 +43,9 @@ test('scaled gravity and collider positions retain a meter-sized fall and floor 
   try {
     const body = createMetricBody(world, RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(0, 1, 0).setCanSleep(false).setCcdEnabled(true));
-    createMetricCollider(world, RAPIER.ColliderDesc.ball(0.03).setMass(0.065).setRestitution(0), body);
+    createMetricCollider(world, RAPIER.ColliderDesc.ball(0.03).setMass(TAMA_MASS).setRestitution(KEN_TAMA_RESTITUTION), body);
     createMetricCollider(world, RAPIER.ColliderDesc.cuboid(2, 0.05, 2)
-      .setTranslation(0, -0.05, 0).setRestitution(0));
+      .setTranslation(0, -0.05, 0).setRestitution(FLOOR_RESTITUTION));
     for (let tick = 0; tick < 24; tick++) world.step();
     near(body.linvel().y, -9.81 * 0.2, 1e-5, 'Gravitational acceleration');
     near(body.translation().y, 1 - 0.5 * 9.81 * 0.2 ** 2, 0.01, 'Free-fall distance');

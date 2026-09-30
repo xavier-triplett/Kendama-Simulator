@@ -9,25 +9,22 @@ import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics, type Kendama
 function mechanicalEnergy(physics: KendamaPhysics) {
   const mass = physics.ball.mass();
   const velocity = physics.ball.linvel();
-  // Only Z rotation is enabled, and the spherical collider has isotropic inertia.
+  // The centered sphere approximation has isotropic inertia.
   const inertia = physics.ball.principalInertia().z;
   return mass * 9.81 * physics.ball.translation().y
-    + 0.5 * mass * (velocity.x ** 2 + velocity.y ** 2)
-    + 0.5 * inertia * physics.ball.angvel().z ** 2;
+    + 0.5 * mass * new Vector3().copy(velocity).lengthSq()
+    + 0.5 * inertia * new Vector3().copy(physics.ball.angvel()).lengthSq();
 }
 
 for (const spatial of [false, true]) {
-  test(`a light hand shake settles with the string loaded in ${spatial ? '3D' : 'plane'} mode`, async () => {
+  test(`a light hand shake leaves a slowly decaying loaded swing in ${spatial ? '3D' : 'plane'} mode`, async () => {
     const physics = await createPhysics(1.3644);
     try {
       physics.setSpatialMode(spatial);
       const grip = new GripMotion();
       grip.reset(physics.target, physics.targetAngle);
       const origin = physics.target.clone();
-      let earlySpeed = 0;
-      let lateSpeed = 0;
-      let contacts = 0;
-      for (let tick = 0; tick < 1200; tick++) {
+      for (let tick = 0; tick < 360; tick++) {
         const shake = tick < 240 ? 0.02 * Math.sin(2 * Math.PI * 2 * tick * STEP) : 0;
         grip.target.copy(origin);
         grip.target.x += shake;
@@ -35,16 +32,30 @@ for (const spatial of [false, true]) {
         grip.advance(STEP);
         physics.target.copy(grip.position);
         physics.step();
-        const speed = new Vector3().copy(physics.ball.linvel()).length();
-        if (tick >= 240 && tick < 360) earlySpeed = Math.max(earlySpeed, speed);
-        if (tick >= 1080) lateSpeed = Math.max(lateSpeed, speed);
-        if (physics.lastStepHadKenContact) contacts++;
+      }
+      assert.equal(grip.position.distanceTo(grip.target), 0);
+      const anchor = KEN_ANCHOR.clone().applyQuaternion(physics.ken.rotation()).add(physics.ken.translation());
+      let previousEnergy = mechanicalEnergy(physics);
+      let previousAngle = 0, previousSlope = 0;
+      const peaks: number[] = [];
+      for (let tick = 0; tick < 1600; tick++) {
+        physics.step();
+        const energy = mechanicalEnergy(physics);
+        assert.ok(energy <= previousEnergy + 1e-6, 'An untouched grip must never add mechanical energy.');
+        previousEnergy = energy;
+        const offset = new Vector3().copy(physics.ball.translation()).sub(anchor);
+        const angle = Math.atan2(offset.x, -offset.y);
+        const slope = angle - previousAngle;
+        if (tick > 1 && previousSlope > 0 && slope <= 0 && previousAngle > 0) peaks.push(previousAngle);
+        previousAngle = angle; previousSlope = slope;
+        assert.equal(physics.lastStepHadKenContact, false);
         assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
       }
-      assert.equal(contacts, 0, 'The settling must come from cord losses, not collisions.');
-      assert.ok(earlySpeed > 0.02, 'Stopping the hand must leave a natural residual swing.');
-      assert.ok(lateSpeed < 0.006 && lateSpeed < earlySpeed * 0.1,
-        `After eight seconds the shake still moves at ${lateSpeed} m/s (initially ${earlySpeed}).`);
+      assert.ok(peaks.length >= 8, 'The ball must keep swinging for many cycles.');
+      for (let index = 1; index < peaks.length; index++) {
+        const decay = 1 - peaks[index] / peaks[index - 1];
+        assert.ok(decay >= 0.015 && decay <= 0.04, `Loaded swing lost ${decay * 100}% per cycle.`);
+      }
     } finally { physics.dispose(); }
   });
 }

@@ -7,6 +7,7 @@ import { createTamaColliders } from './tama-collider';
 import { collisionGroupsAllowContact, TamaContactModel } from './tama-contact';
 import { MetricBody, createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER, toPhysicsVector } from './physics-units';
 import { TranslationFrame } from './translation-frame';
+import { TAMA_MASS, TAMA_LINEAR_DAMPING, TAMA_ANGULAR_DAMPING, KEN_TAMA_RESTITUTION, FLOOR_RESTITUTION, SPIKE_FRICTION } from './materials';
 
 export const STEP = 1 / 120;
 export const MAX_PHYSICS_SUBSTEPS = 16;
@@ -23,8 +24,8 @@ export const BALL_ANCHOR = new Vector3(0.00010475, 0.02959385, 0.00000020);
 const AIR_DENSITY = 1.225;
 const BALL_DRAG_COEFFICIENT = 0.47;
 const BALL_DRAG = 0.5 * AIR_DENSITY * BALL_DRAG_COEFFICIENT * Math.PI * BALL_RADIUS ** 2;
-// Effective cord/attachment losses while loaded, in inverse seconds.
-const TAUT_SWING_DAMPING = 0.8;
+// Cord hysteresis and knot friction during a loaded swing, in inverse seconds.
+const TAUT_SWING_DAMPING = 0.02;
 const TAUT_TUMBLE_DAMPING = 0.8;
 const TAUT_DISTANCE_TOLERANCE = 0.0001;
 const UP = new Vector3(0, 1, 0);
@@ -55,6 +56,23 @@ export class KendamaPhysics {
   private previousKen = new Vector3();
   private previousBallRotation = new Quaternion();
   private previousKenRotation = new Quaternion();
+  private readonly stepRotation = new Quaternion();
+  private readonly stepEuler = new Euler(0, 0, 0, 'YXZ');
+  private readonly rotationAxis = new Vector3(0, 0, 1);
+  private readonly interpolatedKenRotation = new Quaternion();
+  private readonly bodyRotation = new Quaternion();
+  private readonly velocity = new Vector3();
+  private readonly spin = new Vector3();
+  private readonly ballDisplacement = new Vector3();
+  private readonly kenDisplacement = new Vector3();
+  private readonly relativePosition = new Vector3();
+  private readonly relativeSweep = new Vector3();
+  private readonly ballArm = new Vector3();
+  private readonly kenAnchor = new Vector3();
+  private readonly nextKenAnchor = new Vector3();
+  private readonly direction = new Vector3();
+  private readonly scratch = new Vector3();
+  private readonly tumble = new Vector3();
 
   constructor(readonly resetHeight = 0.45) {
     this.world = new RAPIER.World(toPhysicsVector({ x: 0, y: -9.81, z: 0 }));
@@ -85,7 +103,7 @@ export class KendamaPhysics {
         for (let j = 0; j < 20; j++) vertices.push(r * Math.cos(j * Math.PI / 10), y, r * Math.sin(j * Math.PI / 10));
       }
       createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
-        .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(0), this.ken);
+        .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
     }
     const crossProfile = measuredProfiles.sarado.map(pair => pair.map(value => value / 1000));
     for (let i = 0; i < crossProfile.length - 1; i++) {
@@ -94,7 +112,7 @@ export class KendamaPhysics {
         for (let j = 0; j < 20; j++) vertices.push(x, DIM.saradoY + r * Math.cos(j * Math.PI / 10), r * Math.sin(j * Math.PI / 10));
       }
       createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
-        .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(0), this.ken);
+        .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
     }
     this.makeCup(CUP_RIM, CUP_NORMAL, DIM.bigCupRadius, DIM.bigCupDepth, cupProfiles['Big Cup'].outer);
     this.makeCup(new Vector3(...DIM.smallCupRim), new Vector3(1, 0, 0), DIM.smallCupRadius, DIM.smallCupDepth, cupProfiles['Small Cup'].outer);
@@ -107,25 +125,24 @@ export class KendamaPhysics {
       }
     }
     const spikeCollider = createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(spikeVertices))!
-      .setMass(0.003).setRestitution(0), this.ken);
+      .setMass(0.003).setFriction(SPIKE_FRICTION).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
     // Analytic support inside the measured rounded spike tip improves narrow
     // contact robustness without changing the spike's exterior envelope.
     const tipCollider = createMetricCollider(this.world, RAPIER.ColliderDesc.ball(0.00075)
       .setTranslation(0, DIM.spikeTipY - 0.00075, 0)
-      .setMass(0).setRestitution(0), this.ken);
+      .setMass(0).setFriction(SPIKE_FRICTION).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
     this.ball = createMetricBody(this.world, RAPIER.RigidBodyDesc.dynamic()
       .enabledTranslations(true, true, false).enabledRotations(false, false, true)
-      .setCcdEnabled(true).setCanSleep(false).setLinearDamping(0.045).setAngularDamping(0.12)
-      // Keep the established 65 g centered mass reference; collider decomposition
-      // must not multiply mass or change it with hull tessellation.
-      .setAdditionalMassProperties(0.065, new Vector3(),
-        new Vector3().setScalar(0.4 * 0.065 * BALL_RADIUS ** 2), new Quaternion()));
+      .setCcdEnabled(true).setCanSleep(false).setLinearDamping(TAMA_LINEAR_DAMPING).setAngularDamping(TAMA_ANGULAR_DAMPING)
+      // Collider decomposition must not multiply mass or change it with hull tessellation.
+      .setAdditionalMassProperties(TAMA_MASS, new Vector3(),
+        new Vector3().setScalar(0.4 * TAMA_MASS * BALL_RADIUS ** 2), new Quaternion()));
     this.ballColliders = createTamaColliders(this.world, this.ball);
     this.ball.recomputeMassPropertiesFromColliders();
     this.world.createImpulseJoint(RAPIER.JointData.rope(ROPE_LENGTH * PHYSICS_UNITS_PER_METER,
       toPhysicsVector(KEN_ANCHOR), toPhysicsVector(BALL_ANCHOR)), this.ken.raw, this.ball.raw, true);
     createMetricCollider(this.world, RAPIER.ColliderDesc.cuboid(FLOOR_SIZE / 2, 0.05, FLOOR_SIZE / 2)
-      .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(0.18));
+      .setTranslation(0, FLOOR_Y - 0.05, 0).setFriction(0.7).setRestitution(FLOOR_RESTITUTION));
     this.tamaContact = new TamaContactModel(this.world, this.ball, this.ballColliders, [spikeCollider, tipCollider]);
     this.translationFrame = new TranslationFrame(this.world, this.ken, this.ball,
       { kenRadius: KEN_BOUNDING_RADIUS, ballRadius: BALL_RADIUS, floorY: FLOOR_Y });
@@ -182,7 +199,7 @@ export class KendamaPhysics {
       const shape = RAPIER.ColliderDesc.convexHull(vertices);
       if (!shape) throw new Error('Could not build a measured cup collider');
       createMetricCollider(this.world, shape.setMass(0.00936 / pieces.length)
-        .setFriction(0.7).setRestitution(0), this.ken);
+        .setFriction(0.7).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
     }
   }
 
@@ -233,9 +250,9 @@ export class KendamaPhysics {
   }
 
   private targetRotation() {
-    if (this.spatial) return new Quaternion().setFromEuler(
-      new Euler(this.targetPitch, this.targetYaw, this.targetAngle, 'YXZ'));
-    return new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.targetAngle);
+    if (this.spatial) return this.stepRotation.setFromEuler(
+      this.stepEuler.set(this.targetPitch, this.targetYaw, this.targetAngle, 'YXZ'));
+    return this.stepRotation.setFromAxisAngle(this.rotationAxis, this.targetAngle);
   }
 
   /** Stop the tama below the current grip without moving or rotating the ken. */
@@ -280,10 +297,10 @@ export class KendamaPhysics {
   }
 
   private requiredSubsteps(rotation: Quaternion) {
-    const velocity = vec(this.ball.linvel());
-    const spin = vec(this.ball.angvel());
-    const ballDisplacement = velocity.clone().multiplyScalar(STEP);
-    const kenDisplacement = this.target.clone().sub(this.previousKen);
+    const velocity = this.velocity.copy(this.ball.linvel());
+    const spin = this.spin.copy(this.ball.angvel());
+    const ballDisplacement = this.ballDisplacement.copy(velocity).multiplyScalar(STEP);
+    const kenDisplacement = this.kenDisplacement.copy(this.target).sub(this.previousKen);
     const kenTurn = this.previousKenRotation.angleTo(rotation);
     const gravity = Math.hypot(this.world.gravity.x, this.world.gravity.y, this.world.gravity.z)
       / PHYSICS_UNITS_PER_METER;
@@ -291,8 +308,8 @@ export class KendamaPhysics {
 
     // Refine contact motion when the swept centers can reach the ken's enclosing
     // sphere or the floor. Empty space does not require 2 mm surface intervals.
-    const relativePosition = this.previousBall.clone().sub(this.previousKen);
-    const relativeSweep = ballDisplacement.clone().sub(kenDisplacement);
+    const relativePosition = this.relativePosition.copy(this.previousBall).sub(this.previousKen);
+    const relativeSweep = this.relativeSweep.copy(ballDisplacement).sub(kenDisplacement);
     const sweepLengthSquared = relativeSweep.lengthSq();
     const nearestTime = sweepLengthSquared === 0 ? 0
       : Math.max(0, Math.min(1, -relativePosition.dot(relativeSweep) / sweepLengthSquared));
@@ -305,19 +322,19 @@ export class KendamaPhysics {
     // bound for relative translation and both bodies' angular surface motion.
     const translated = nearbyKen && this.translationFrame.canTranslate(STEP, this.target, rotation);
     const contactTravel = nearbyKen || nearbyFloor
-      ? (translated ? ballDisplacement.clone().sub(kenDisplacement).length()
+      ? (translated ? this.scratch.copy(ballDisplacement).sub(kenDisplacement).length()
         : ballDisplacement.length() + kenDisplacement.length())
         + BALL_RADIUS * spin.length() * STEP + KEN_BOUNDING_RADIUS * kenTurn + gravityTravel
       : 0;
 
-    const ballArm = BALL_ANCHOR.clone().applyQuaternion(this.previousBallRotation);
-    const kenAnchor = KEN_ANCHOR.clone().applyQuaternion(this.previousKenRotation).add(this.previousKen);
-    const nextKenAnchor = KEN_ANCHOR.clone().applyQuaternion(rotation).add(this.target);
-    const attachmentSpeed = spin.clone().cross(ballArm).length();
+    const ballArm = this.ballArm.copy(BALL_ANCHOR).applyQuaternion(this.previousBallRotation);
+    const kenAnchor = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(this.previousKenRotation).add(this.previousKen);
+    const nextKenAnchor = this.nextKenAnchor.copy(KEN_ANCHOR).applyQuaternion(rotation).add(this.target);
+    const attachmentSpeed = this.scratch.copy(spin).cross(ballArm).length();
     const spinSpeed = spin.length();
     const attachmentArc = spinSpeed === 0 ? 0
       : 2 * attachmentSpeed / spinSpeed * Math.sin(Math.min(Math.PI, spinSpeed * STEP) / 2);
-    const anchorDistance = ballArm.clone().add(this.previousBall).distanceTo(kenAnchor);
+    const anchorDistance = this.scratch.copy(ballArm).add(this.previousBall).distanceTo(kenAnchor);
     const possibleStretch = ballDisplacement.length() + attachmentArc
       + kenDisplacement.length() + KEN_ANCHOR.length() * kenTurn + gravityTravel;
     // Refine relative attachment motion when tension is possible. Shared
@@ -342,8 +359,8 @@ export class KendamaPhysics {
     this.world.timestep = dt;
     for (let step = 1; step <= this.lastSubsteps; step++) {
       const alpha = step / this.lastSubsteps;
-      this.ken.setNextKinematicTranslation(this.previousKen.clone().lerp(this.target, alpha));
-      this.ken.setNextKinematicRotation(this.previousKenRotation.clone().slerp(rotation, alpha));
+      this.ken.setNextKinematicTranslation(this.scratch.copy(this.previousKen).lerp(this.target, alpha));
+      this.ken.setNextKinematicRotation(this.interpolatedKenRotation.copy(this.previousKenRotation).slerp(rotation, alpha));
       this.tamaContact.update();
       this.applyAirDrag(dt);
       this.translationFrame.step(this.contactEvents);
@@ -361,7 +378,7 @@ export class KendamaPhysics {
   }
 
   private applyAirDrag(dt: number) {
-    const velocity = vec(this.ball.linvel());
+    const velocity = this.velocity.copy(this.ball.linvel());
     const speed = velocity.length();
     if (speed === 0) return;
     // Integrate quadratic drag analytically for this substep. The impulse always
@@ -375,8 +392,10 @@ export class KendamaPhysics {
     // Rapier's unilateral rope joint supplies the physical tension and angular
     // response. Remove its submillimeter solver drift without pulling a slack
     // string taut. Only the ball moves: the player holds the ken in place.
-    const a = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation())).add(vec(this.ken.translation()));
-    const b = BALL_ANCHOR.clone().applyQuaternion(quat(this.ball.rotation())).add(vec(this.ball.translation()));
+    const a = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
+      .add(this.scratch.copy(this.ken.translation()));
+    const b = this.ballArm.copy(BALL_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ball.rotation()))
+      .add(this.scratch.copy(this.ball.translation()));
     const delta = b.sub(a);
     const allowed = this.spatial ? ROPE_LENGTH : Math.sqrt(ROPE_LENGTH ** 2 - delta.z ** 2);
     if (!this.spatial) delta.z = 0;
@@ -384,19 +403,22 @@ export class KendamaPhysics {
     if (distance <= allowed) return;
     const direction = delta.divideScalar(distance);
     const excess = distance - allowed;
-    this.ball.setTranslation(vec(this.ball.translation()).addScaledVector(direction, -excess), true);
+    this.ball.setTranslation(this.scratch.copy(this.ball.translation()).addScaledVector(direction, -excess), true);
   }
 
   private dampTautSwing(dt: number) {
-    const anchor = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation())).add(vec(this.ken.translation()));
-    const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(quat(this.ball.rotation())).add(vec(this.ball.translation()));
-    const direction = ballAnchor.clone().sub(anchor);
+    const anchor = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
+      .add(this.scratch.copy(this.ken.translation()));
+    const ballAnchor = this.ballArm.copy(BALL_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ball.rotation()))
+      .add(this.scratch.copy(this.ball.translation()));
+    const direction = this.direction.copy(ballAnchor).sub(anchor);
     if (direction.length() < ROPE_LENGTH - TAUT_DISTANCE_TOLERANCE) return;
     if (!this.spatial) direction.z = 0;
     direction.normalize();
-    const anchorVelocity = vec(this.ken.raw.velocityAtPoint(toPhysicsVector(anchor)))
+    const anchorVelocity = this.scratch.copy(this.ken.raw.velocityAtPoint(
+      this.nextKenAnchor.copy(anchor).multiplyScalar(PHYSICS_UNITS_PER_METER)))
       .divideScalar(PHYSICS_UNITS_PER_METER);
-    const relativeVelocity = vec(this.ball.linvel()).sub(anchorVelocity);
+    const relativeVelocity = this.velocity.copy(this.ball.linvel()).sub(anchorVelocity);
     // Dissipate the swing at the center of mass without imposing ball rotation.
     // Rapier already removes outward attachment velocity through its rope impulse.
     const tangent = relativeVelocity.addScaledVector(direction, -relativeVelocity.dot(direction));
@@ -404,9 +426,9 @@ export class KendamaPhysics {
     this.ball.applyImpulse(tangent.multiplyScalar(-this.ball.mass() * loss), true);
     // A loaded attachment resists tumbling across the cord. Spin about the
     // attachment axis stays free; the ball's inertia is spherical.
-    const attachmentAxis = BALL_ANCHOR.clone().applyQuaternion(quat(this.ball.rotation())).normalize();
-    const spin = vec(this.ball.angvel());
-    const tumble = spin.clone().addScaledVector(attachmentAxis, -spin.dot(attachmentAxis));
+    const attachmentAxis = this.ballArm.copy(BALL_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ball.rotation())).normalize();
+    const spin = this.spin.copy(this.ball.angvel());
+    const tumble = this.tumble.copy(spin).addScaledVector(attachmentAxis, -spin.dot(attachmentAxis));
     spin.addScaledVector(tumble, Math.expm1(-TAUT_TUMBLE_DAMPING * dt));
     if (!this.spatial) { spin.x = 0; spin.y = 0; }
     this.ball.setAngvel(spin, true);
