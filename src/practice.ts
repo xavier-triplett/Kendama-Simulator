@@ -1,11 +1,11 @@
 /** Individual drills track attempts and recognize stable physical catches. */
 import { Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
-import type { CatchReceiver } from './catch-assist';
-import { cupSupported } from './cup-contact';
+import { cupSupported, type CupKind } from './cup-contact';
 import type { KendamaPhysics } from './physics';
 import { stallSupported } from './stall-contact';
 
+export type CatchReceiver = CupKind | 'spike' | 'big-bird' | 'small-bird' | 'handle-stall';
 export type PracticeDrillId = 'free' | 'around-the-world' | CatchReceiver;
 
 export type PracticeDrill = {

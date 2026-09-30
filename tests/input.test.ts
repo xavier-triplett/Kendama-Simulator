@@ -288,14 +288,3 @@ test('resize during a moving drag keeps the grip velocity continuous', () => wit
     'A viewport change must not stop the hand faster than its acceleration limit.');
 }));
 
-test('manual input starts from the unassisted grip position', () => withInputFixture(f => {
-  f.input.setAssistOffset(new Vector3(0.02, 0.01, 0));
-  f.step();
-  assert.deepEqual(f.physics.target.toArray(), [0.02, 0.46, 0.2]);
-  f.pointer('pointerdown', 0, 0);
-  assert.deepEqual(f.physics.target.toArray(), [0, 0.45, 0.2],
-    'Taking control must remove the temporary assist correction before starting the drag.');
-  f.pointer('pointermove', 100, 0);
-  f.step(120);
-  assert.deepEqual(f.physics.target.toArray(), [0.1, 0.45, 0.2]);
-}));

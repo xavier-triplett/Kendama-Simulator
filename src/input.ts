@@ -21,8 +21,6 @@ export class GripInput {
   private draggingRotation = false;
   private tilting = false;
   private readonly motion = new GripMotion();
-  private readonly assistOffset = new Vector3();
-  private assistApplied = false;
   private moving = false;
   private lastX = 0;
   private lastY = 0;
@@ -136,14 +134,8 @@ export class GripInput {
 
   /** Forget queued movement after reset/demo, preserving the current grip. */
   sync() {
-    const hadAssist = this.assistApplied;
-    const manualPosition = this.physics.target.clone();
-    if (hadAssist) manualPosition.sub(this.assistOffset);
-    this.motion.reset(manualPosition, this.physics.targetAngle,
+    this.motion.reset(this.physics.target.clone(), this.physics.targetAngle,
       this.physics.targetPitch ?? 0, this.physics.targetYaw ?? 0);
-    if (hadAssist) this.physics.target.copy(manualPosition);
-    this.assistOffset.set(0, 0, 0);
-    this.assistApplied = false;
     this.moving = false;
     this.presetTransition = false;
     this.previousAxes = { roll: 0, pitch: 0, yaw: 0 };
@@ -179,13 +171,6 @@ export class GripInput {
     this.motion.targetYaw = 0;
   }
 
-  setAssistOffset(offset: Vector3) { this.assistOffset.copy(offset); }
-
-  clearAssistOffset() {
-    this.assistOffset.set(0, 0, 0);
-    this.assistApplied = false;
-  }
-
   step(dt: number) {
     if (!this.enabled) return;
     const key = (positive: string, negative: string) => Number(this.keys.has(positive)) - Number(this.keys.has(negative));
@@ -208,20 +193,16 @@ export class GripInput {
       else if (this.previousAxes[axis]) this.motion.stopRotation(axis);
     }
     this.previousAxes = axes;
-    const hasAssist = this.assistOffset.lengthSq() > 1e-12;
-    if (!this.moving && !hasAssist && !this.assistApplied) return;
-    if (this.moving) {
-      const speedScale = this.presetTransition ? PRESET_ROTATION_SPEED_MULTIPLIER : 1;
-      this.motion.advance(dt, speedScale);
-      if (this.presetTransition && this.motion.angle === this.motion.targetAngle
-        && this.motion.pitch === this.motion.targetPitch && this.motion.yaw === this.motion.targetYaw) {
-        this.presetTransition = false;
-      }
+    if (!this.moving) return;
+    const speedScale = this.presetTransition ? PRESET_ROTATION_SPEED_MULTIPLIER : 1;
+    this.motion.advance(dt, speedScale);
+    if (this.presetTransition && this.motion.angle === this.motion.targetAngle
+      && this.motion.pitch === this.motion.targetPitch && this.motion.yaw === this.motion.targetYaw) {
+      this.presetTransition = false;
     }
-    this.physics.target.copy(this.motion.position).add(this.assistOffset);
+    this.physics.target.copy(this.motion.position);
     this.physics.targetAngle = this.motion.angle;
     this.physics.targetPitch = this.motion.pitch;
     this.physics.targetYaw = this.motion.yaw;
-    this.assistApplied = hasAssist;
   }
 }

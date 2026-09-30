@@ -23,7 +23,7 @@ class Element extends EventTarget {
 }
 
 async function fixture(options: { physicsError?: boolean; sceneError?: boolean; sequenceFails?: boolean; physicsGate?: Promise<void> } = {}) {
-  const elements = new Map(['app', 'status', 'mode', 'pace', 'sound', 'drill', 'assist', 'demo', 'attempts']
+  const elements = new Map(['app', 'status', 'mode', 'pace', 'sound', 'drill', 'demo', 'attempts']
     .map(id => [id, new Element()]));
   const document = Object.assign(new EventTarget(), {
     hidden: false, body: new Element(), querySelector: (selector: string) => elements.get(selector.slice(1)),
@@ -49,7 +49,7 @@ async function fixture(options: { physicsError?: boolean; sceneError?: boolean; 
     resize() { this.onResize(); }, resetRope() {}, pointerToWorld: () => new Vector3(),
     render() { renders++; }, setBallColor() {}, dispose() {},
   };
-  const input = { enabled: true, sync() {}, stop() {}, clearAssistOffset() {}, setAssistOffset() {},
+  const input = { enabled: true, sync() {}, stop() {},
     setEnabled(value: boolean) { this.enabled = value; }, step() {}, orientTo() {}, resize() { resizedInput++; },
   };
   class Sequence {
@@ -67,7 +67,6 @@ async function fixture(options: { physicsError?: boolean; sceneError?: boolean; 
     } },
     GripInput: class { constructor() { return input; } },
     ImpactAudio: class { unlock() {} observe() {} setMuted() {} },
-    CatchAssist: class { setLevel() {} setReceiver() {} reset() {} step() { return new Vector3(); } },
     NO_ASSIST: new Vector3(), PRACTICE_DRILLS, PracticeSession,
     loadPracticeBests: () => ({}), savePracticeBests: () => {},
     CupSequence: Sequence, StallSequence: Sequence, BirdDemo: Sequence, CupDemo: Sequence,

@@ -9,7 +9,6 @@ import { CupSequence } from './cup-sequence';
 import { StallSequence } from './stall-sequence';
 import { BirdDemo } from './bird-demo';
 import { CupDemo } from './cup-demo';
-import { CatchAssist, NO_ASSIST, type AssistLevel } from './catch-assist';
 import { PRACTICE_DRILLS, PracticeSession, spikeSupported, type PracticeDrill, type PracticeDrillId } from './practice';
 import { loadPracticeBests, savePracticeBests } from './practice-storage';
 
@@ -42,7 +41,6 @@ async function main() {
   const pace = document.querySelector<HTMLElement>('#pace')!;
   const soundLabel = document.querySelector<HTMLElement>('#sound')!;
   const drillSelect = document.querySelector<HTMLSelectElement>('#drill')!;
-  const assistSelect = document.querySelector<HTMLSelectElement>('#assist')!;
   const demoButton = document.querySelector<HTMLButtonElement>('#demo')!;
   const attempts = document.querySelector<HTMLElement>('#attempts')!;
   const [physicsResult, sceneResult] = await Promise.allSettled([
@@ -59,7 +57,6 @@ async function main() {
   physics.setSpatialMode(true);
   const scene = sceneResult.value;
   const audio = new ImpactAudio();
-  const assist = new CatchAssist();
   let practiceStorage: Storage | null = null;
   try { practiceStorage = window.localStorage; } catch { practiceStorage = null; }
   const practice = new PracticeSession(loadPracticeBests(practiceStorage),
@@ -72,21 +69,15 @@ async function main() {
   let demoName = '';
   let timeScale = 1;
   let muted = false;
-  let assistTouched = false;
   let colorIndex = 0;
   const colors = [0xc42d28, 0x216e9c, 0xcca131, 0x42745a, 0x292a30];
   const clearStatus = () => { status.textContent = practice.status(); };
   const updatePracticeHud = () => {
     const demoActive = demoTick >= 0;
     drillSelect.disabled = demoActive;
-    assistSelect.disabled = demoActive;
     demoButton.disabled = !practice.active || demoActive;
     attempts.textContent = practice.active
       ? `Attempt ${practice.attempts} · PB ${practice.personalBest ?? '—'}` : 'Free play';
-  };
-  const setAssistLevel = (level: AssistLevel) => {
-    assist.setLevel(level);
-    assistSelect.value = level;
   };
   const resetPhysicsForPractice = () => physics.reset(practice.current.angle);
   const updateHud = () => {
@@ -105,38 +96,30 @@ async function main() {
   const input = new GripInput(app, physics, (x, y, depth) => scene.pointerToWorld(x, y, depth),
     () => {
       cancelDemo();
-      assist.reset();
       practice.retry();
-      assist.setReceiver(practice.receiver);
       resetPhysicsForPractice();
       input.sync();
       scene.resetRope();
       updatePracticeHud();
       clearStatus();
-    }, () => { cancelDemo(); assist.reset(); audio.unlock(); clearStatus(); });
+    }, () => { cancelDemo(); audio.unlock(); clearStatus(); });
   scene.onResize = () => input.resize();
   const resetBall = () => {
     cancelDemo();
     input.stop();
-    assist.reset();
     physics.reset(physics.targetAngle, physics.targetPitch, physics.targetYaw);
     input.sync();
     practice.retry();
-    assist.setReceiver(practice.receiver);
     scene.resetRope();
     updatePracticeHud();
     clearStatus();
   };
   const changeMode = () => {
     cancelDemo();
-    input.clearAssistOffset();
     physics.setSpatialMode(!physics.spatial);
     resetPhysicsForPractice();
     input.stop();
-    assist.reset();
     practice.ignoreMotion();
-    assist.setReceiver(practice.receiver);
-    if (!assistTouched) setAssistLevel(physics.spatial ? 'off' : 'low');
     scene.resetRope();
     updateHud();
     clearStatus();
@@ -145,12 +128,9 @@ async function main() {
     const drill = PRACTICE_DRILLS.find(candidate => candidate.id === id) ?? PRACTICE_DRILLS[0];
     cancelDemo();
     practice.select(drill.id);
-    input.clearAssistOffset();
     if (practice.active && physics.spatial) physics.setSpatialMode(false);
     resetPhysicsForPractice();
     input.stop();
-    assist.setReceiver(practice.receiver);
-    if (practice.active && !assistTouched) setAssistLevel('low');
     scene.resetRope();
     updateHud();
     updatePracticeHud();
@@ -160,12 +140,8 @@ async function main() {
     if (!practice.active) return;
     const drill = practice.current;
     practice.ignoreMotion();
-    assist.setReceiver(practice.receiver);
-    input.clearAssistOffset();
     physics.reset(drill.angle);
     input.stop();
-    assist.reset();
-    input.setAssistOffset(NO_ASSIST);
     scene.resetRope();
     demoTick = 0;
     input.setEnabled(false);
@@ -188,10 +164,7 @@ async function main() {
   const completeDemo = () => {
     demoTick = -1;
     demoSequence = null;
-    input.clearAssistOffset();
     resetPhysicsForPractice();
-    assist.reset();
-    assist.setReceiver(practice.receiver);
     scene.resetRope();
     input.setEnabled(true);
     updatePracticeHud();
@@ -208,12 +181,6 @@ async function main() {
   const cycleColor = () => scene.setBallColor(colors[++colorIndex % colors.length]);
   drillSelect.addEventListener('change', () => {
     selectPractice(drillSelect.value);
-    app.focus({ preventScroll: true });
-  });
-  assistSelect.addEventListener('change', () => {
-    assistTouched = true;
-    if (assistSelect.value === 'low' || assistSelect.value === 'high') setAssistLevel(assistSelect.value);
-    else setAssistLevel('off');
     app.focus({ preventScroll: true });
   });
   demoButton.addEventListener('click', () => {
@@ -237,7 +204,6 @@ async function main() {
     if (orientation) {
       event.preventDefault();
       input.orientTo(orientation.angle);
-      if (!practice.active) assist.setReceiver(orientation.receiver);
       clearStatus();
     }
     if (event.code === 'KeyB') resetBall();
@@ -291,10 +257,7 @@ async function main() {
     accumulator += frameDelta * timeScale;
     let intervals = 0;
     while (accumulator >= STEP) {
-      if (demoTick < 0) {
-        input.setAssistOffset(assist.step(physics, STEP));
-        input.step(STEP);
-      } else input.setAssistOffset(NO_ASSIST);
+      if (demoTick < 0) input.step(STEP);
       if (demoTick >= 0) {
         if (demoSequence) {
           demoSequence.advance();
@@ -322,7 +285,6 @@ async function main() {
         const previousReceiver = practice.receiver;
         const caught = practice.observe(physics);
         if (caught || practice.attempts !== previousAttempts || practice.receiver !== previousReceiver) {
-          assist.setReceiver(practice.receiver);
           updatePracticeHud();
           clearStatus();
         }
