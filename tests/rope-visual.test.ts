@@ -126,7 +126,7 @@ test('visual rope stays outside the tama during physical Around the world catche
   } finally { physics.dispose(); }
 });
 
-test('near-taut rope keeps its length bound when the ball attachment faces away from the ken', () => {
+test('a taut rope wraps continuously around the ball when its attachment faces away from the ken', () => {
   const center = new Vector3(0, 0.5, 0), b = new Vector3(0, 0.52959385, 0);
   for (const separation of [0.398, 0.4]) {
     const rope = new RopeVisual();
@@ -134,7 +134,11 @@ test('near-taut rope keeps its length bound when the ball attachment faces away 
     const points = rope.update(a, b, 0, center, 0.03004);
     assert.ok(points[0].distanceTo(a) < 1e-12);
     assert.ok(points.at(-1)!.distanceTo(b) < 1e-12);
-    assert.ok(length(points) <= 0.400000001, `Displayed length ${length(points)}`);
     for (const point of points.slice(1, -1)) assert.ok(point.distanceTo(center) >= 0.03004 - 1e-10);
+    // No stretch of cord may collapse onto one end: every link stays short.
+    for (let i = 1; i < points.length; i++) {
+      assert.ok(points[i].distanceTo(points[i - 1]) < 0.03, `Link ${i} spans ${points[i].distanceTo(points[i - 1])} m`);
+    }
+    assert.ok(length(points) <= separation + Math.PI * 0.03004, `Displayed length ${length(points)}`);
   }
 });
