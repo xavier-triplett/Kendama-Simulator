@@ -10,7 +10,7 @@ import { StallSequence } from './stall-sequence';
 import { BirdDemo } from './bird-demo';
 import { CupDemo } from './cup-demo';
 import { CatchAssist, NO_ASSIST, type AssistLevel } from './catch-assist';
-import { PRACTICE_DRILLS, PracticeSession, type PracticeDrill, type PracticeDrillId } from './practice';
+import { PRACTICE_DRILLS, PracticeSession, spikeSupported, type PracticeDrill, type PracticeDrillId } from './practice';
 import { loadPracticeBests, savePracticeBests } from './practice-storage';
 
 const practicePreset = (id: PracticeDrillId): PracticeDrill => {
@@ -45,9 +45,19 @@ async function main() {
   const assistSelect = document.querySelector<HTMLSelectElement>('#assist')!;
   const demoButton = document.querySelector<HTMLButtonElement>('#demo')!;
   const attempts = document.querySelector<HTMLElement>('#attempts')!;
-  const physics = await createPhysics(0.45 + 0.9144); // Raise the starting grip by three feet.
+  const [physicsResult, sceneResult] = await Promise.allSettled([
+    createPhysics(0.45 + 0.9144), // Raise the starting grip by three feet.
+    KendamaScene.create(app, percent => { status.textContent = `Loading model: ${percent}%`; }),
+  ]);
+  if (physicsResult.status === 'rejected' || sceneResult.status === 'rejected') {
+    if (physicsResult.status === 'fulfilled') physicsResult.value.dispose();
+    if (sceneResult.status === 'fulfilled') sceneResult.value.dispose();
+    if (sceneResult.status === 'rejected') throw sceneResult.reason;
+    throw new Error('Could not start the physics engine (WebAssembly). Try another browser and reload to retry.');
+  }
+  const physics = physicsResult.value;
   physics.setSpatialMode(true);
-  const scene = await KendamaScene.create(app);
+  const scene = sceneResult.value;
   const audio = new ImpactAudio();
   const assist = new CatchAssist();
   let practiceStorage: Storage | null = null;
@@ -57,6 +67,7 @@ async function main() {
   const profile = new URLSearchParams(location.search).has('profile') ? new FrameProfile() : null;
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
+  let demoFailures = 0;
   let demoSequence: CupSequence | StallSequence | BirdDemo | CupDemo | null = null;
   let demoName = '';
   let timeScale = 1;
@@ -96,12 +107,14 @@ async function main() {
       cancelDemo();
       assist.reset();
       practice.retry();
+      assist.setReceiver(practice.receiver);
       resetPhysicsForPractice();
       input.sync();
       scene.resetRope();
       updatePracticeHud();
       clearStatus();
     }, () => { cancelDemo(); assist.reset(); audio.unlock(); clearStatus(); });
+  scene.onResize = () => input.resize();
   const resetBall = () => {
     cancelDemo();
     input.stop();
@@ -109,32 +122,24 @@ async function main() {
     physics.reset(physics.targetAngle, physics.targetPitch, physics.targetYaw);
     input.sync();
     practice.retry();
-    scene.resetRope();
-    updatePracticeHud();
-    clearStatus();
-  };
-  const resetAll = () => {
-    cancelDemo();
-    input.clearAssistOffset();
-    resetPhysicsForPractice();
-    input.stop();
-    assist.reset();
-    practice.retry();
+    assist.setReceiver(practice.receiver);
     scene.resetRope();
     updatePracticeHud();
     clearStatus();
   };
   const changeMode = () => {
     cancelDemo();
-    clearStatus();
     input.clearAssistOffset();
     physics.setSpatialMode(!physics.spatial);
     resetPhysicsForPractice();
     input.stop();
     assist.reset();
+    practice.ignoreMotion();
+    assist.setReceiver(practice.receiver);
     if (!assistTouched) setAssistLevel(physics.spatial ? 'off' : 'low');
     scene.resetRope();
     updateHud();
+    clearStatus();
   };
   const selectPractice = (id: string) => {
     const drill = PRACTICE_DRILLS.find(candidate => candidate.id === id) ?? PRACTICE_DRILLS[0];
@@ -144,7 +149,7 @@ async function main() {
     if (practice.active && physics.spatial) physics.setSpatialMode(false);
     resetPhysicsForPractice();
     input.stop();
-    assist.setReceiver(drill.receiver);
+    assist.setReceiver(practice.receiver);
     if (practice.active && !assistTouched) setAssistLevel('low');
     scene.resetRope();
     updateHud();
@@ -155,6 +160,7 @@ async function main() {
     if (!practice.active) return;
     const drill = practice.current;
     practice.ignoreMotion();
+    assist.setReceiver(practice.receiver);
     input.clearAssistOffset();
     physics.reset(drill.angle);
     input.stop();
@@ -185,10 +191,19 @@ async function main() {
     input.clearAssistOffset();
     resetPhysicsForPractice();
     assist.reset();
+    assist.setReceiver(practice.receiver);
     scene.resetRope();
     input.setEnabled(true);
     updatePracticeHud();
     clearStatus();
+  };
+  const failDemo = () => {
+    demoFailures++;
+    if (demoFailures < 2) startDemo();
+    else {
+      completeDemo();
+      status.textContent = 'The demo missed twice. Press Demo to try again, or practice from the hanging start.';
+    }
   };
   const cycleColor = () => scene.setBallColor(colors[++colorIndex % colors.length]);
   drillSelect.addEventListener('change', () => {
@@ -202,11 +217,17 @@ async function main() {
     app.focus({ preventScroll: true });
   });
   demoButton.addEventListener('click', () => {
+    demoFailures = 0;
     startDemo();
     app.focus({ preventScroll: true });
   });
   window.addEventListener('keydown', event => {
     audio.unlock();
+    if (event.code === 'Escape' && demoTick >= 0) {
+      event.preventDefault();
+      completeDemo();
+      return;
+    }
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isFormControl(event.target)) return;
     if (demoTick >= 0) {
       if (DEMO_LOCKED_KEYS.has(event.code)) event.preventDefault();
@@ -235,6 +256,18 @@ async function main() {
   let previousTime = performance.now();
   let accumulator = 0;
   let frames = 0;
+  scene.renderer.domElement.addEventListener('webglcontextlost', () => {
+    input.stop();
+    accumulator = 0;
+    status.textContent = 'Graphics connection lost. Waiting for the browser to restore it.';
+  });
+  scene.renderer.domElement.addEventListener('webglcontextrestored', () => {
+    previousTime = performance.now();
+    accumulator = 0;
+    scene.resize();
+    clearStatus();
+  });
+  if (scene.contextLost) status.textContent = 'Graphics connection lost. Waiting for the browser to restore it.';
   Object.defineProperty(window, '__kendama', { value: {
     snapshot: () => ({ ready: true, frames, spatial: physics.spatial, timeScale,
       ken: { ...physics.ken.translation() }, ball: { ...physics.ball.translation() },
@@ -245,7 +278,13 @@ async function main() {
     if (document.hidden) input.stop();
   });
   function frame(now: number) {
-    const frameStarted = profile ? performance.now() : 0;
+    if (scene.contextLost || document.hidden) {
+      previousTime = now;
+      accumulator = 0;
+      requestAnimationFrame(frame);
+      return;
+    }
+    const frameStarted = performance.now();
     const elapsed = (now - previousTime) / 1000;
     const frameDelta = Math.min((now - previousTime) / 1000, 0.1);
     previousTime = now;
@@ -263,7 +302,7 @@ async function main() {
           if (status.textContent !== label) status.textContent = label;
           if (demoSequence.finished || demoSequence.failed) {
             const failed = demoSequence.failed;
-            if (failed) startDemo();
+            if (failed) failDemo();
             else completeDemo();
           }
         } else {
@@ -272,15 +311,18 @@ async function main() {
             physics.target.set(target[0], target[1] + (physics.resetHeight - 0.45), physics.spatial ? target[2] : 0);
             physics.targetAngle = physics.spatial ? target[3]! : target[2];
           } else {
-            completeDemo();
+            if (spikeSupported(physics)) completeDemo();
+            else failDemo();
           }
         }
       }
       physics.step();
       if (demoTick < 0) {
         const previousAttempts = practice.attempts;
+        const previousReceiver = practice.receiver;
         const caught = practice.observe(physics);
-        if (caught || practice.attempts !== previousAttempts) {
+        if (caught || practice.attempts !== previousAttempts || practice.receiver !== previousReceiver) {
+          assist.setReceiver(practice.receiver);
           updatePracticeHud();
           clearStatus();
         }
@@ -288,6 +330,10 @@ async function main() {
       if (profile) intervals += physics.lastSubsteps;
       audio.observe(physics.ball.linvel(), physics.lastStepHadKenContact, STEP);
       accumulator -= STEP;
+      if (performance.now() - frameStarted >= 8) {
+        accumulator %= STEP;
+        break;
+      }
     }
     const pose = physics.sample(accumulator / STEP);
     const renderingStarted = profile ? performance.now() : 0;
@@ -301,5 +347,7 @@ async function main() {
 
 main().catch(error => {
   console.error(error);
-  document.querySelector('#status')!.textContent = 'Could not load the model or physics. Reload to retry.';
+  const status = document.querySelector('#status')!;
+  if (error instanceof Error) status.textContent = error.message;
+  else status.textContent = 'Could not start the game. Reload to retry.';
 });

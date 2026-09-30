@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CupDemo } from '../src/cup-demo';
+import { CupSequence } from '../src/cup-sequence';
 import { createPhysics } from '../src/physics';
-import { PracticeSession, type PracticeDrillId } from '../src/practice';
+import { PracticeSession, spikeSupported, type PracticeDrillId } from '../src/practice';
 
 test('practice drills count explicit attempts and reset when the drill changes', () => {
   const practice = new PracticeSession();
@@ -100,4 +101,58 @@ test('each drill has a stable reset presentation', () => {
     practice.select(id);
     assert.equal(practice.current.angle, angle);
   }
+});
+
+test('Around the world registers four ordered stable catches from the physical cup sequence', async () => {
+  const physics = await createPhysics();
+  const practice = new PracticeSession();
+  try {
+    physics.setSpatialMode(false);
+    practice.select('around-the-world');
+    const demo = new CupSequence(physics);
+    const stages = new Set([practice.receiver]);
+    let caught = false;
+    for (let tick = 0; tick < 1100 && !demo.failed && !caught; tick++) {
+      demo.advance();
+      physics.step();
+      caught = practice.observe(physics);
+      stages.add(practice.receiver);
+    }
+    assert.equal(demo.failed, false);
+    assert.equal(caught, true);
+    assert.deepEqual([...stages], ['big', 'small', 'base', 'spike']);
+    assert.match(practice.status(), /Around the world caught/);
+    assert.equal(practice.personalBest, 1);
+    assert.equal(spikeSupported(physics), true);
+  } finally { physics.dispose(); }
+});
+
+test('a drop clears Around the world progress and a later cup cannot skip the first stage', async () => {
+  const physics = await createPhysics();
+  const practice = new PracticeSession();
+  try {
+    physics.setSpatialMode(false);
+    practice.select('around-the-world');
+    const demo = new CupSequence(physics);
+    for (let tick = 0; tick < 240 && practice.receiver === 'big'; tick++) {
+      demo.advance(); physics.step(); practice.observe(physics);
+    }
+    assert.equal(practice.receiver, 'small');
+    assert.match(practice.status(), /1\/4 · Next: Small cup/);
+    const ken = physics.ken.translation();
+    physics.ball.setTranslation({ x: ken.x, y: ken.y - 0.1, z: ken.z }, true);
+    practice.observe(physics);
+    assert.equal(practice.attempts, 2);
+    assert.equal(practice.receiver, 'big');
+    assert.match(practice.status(), /0\/4 · Next: Big cup/);
+    physics.reset(Math.PI / 2);
+    const small = new CupDemo(physics, 'small');
+    for (let tick = 0; tick < 1000 && !small.finished && !small.failed; tick++) {
+      small.advance(); physics.step(); practice.observe(physics);
+    }
+    assert.equal(small.finished, true);
+    for (let tick = 0; tick < 24; tick++) assert.equal(practice.observe(physics), false);
+    assert.equal(practice.receiver, 'big');
+    assert.equal(practice.personalBest, null);
+  } finally { physics.dispose(); }
 });

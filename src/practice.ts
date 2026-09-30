@@ -19,6 +19,17 @@ export type PracticeDrill = {
 export type PracticeBests = Partial<Record<PracticeDrillId, number>>;
 type SavePracticeBests = (bests: PracticeBests) => void;
 const ATTEMPT_HEIGHT_MARGIN = 0.01;
+const WORLD_RECEIVERS = ['big', 'small', 'base', 'spike'] as const;
+const WORLD_LABELS = ['Big cup', 'Small cup', 'Base cup', 'Spike'] as const;
+
+export function spikeSupported(physics: KendamaPhysics): boolean {
+  if (!physics.touchingKen() || new Vector3().copy(physics.ball.linvel()).length() >= 0.08) return false;
+  const tip = new Vector3(0, DIM.spikeTipY, 0).applyQuaternion(physics.ken.rotation())
+    .add(physics.ken.translation()).sub(physics.ball.translation())
+    .applyQuaternion(new Quaternion().copy(physics.ball.rotation()).invert());
+  return tip.y > DIM.ballHoleLipY + 0.004 && tip.y < DIM.ballRadius - 0.002
+    && Math.hypot(tip.x, tip.z) < 0.008;
+}
 
 export const PRACTICE_DRILLS: PracticeDrill[] = [
   { id: 'free', label: 'Free play', receiver: null, orientationKey: '', angle: 0 },
@@ -35,6 +46,7 @@ export const PRACTICE_DRILLS: PracticeDrill[] = [
 export class PracticeSession {
   private drill = PRACTICE_DRILLS[0];
   private stableTicks = 0;
+  private stage = 0;
   private caught = false;
   private ballWasAbove = false;
   private attemptAdvancedSinceReset = false;
@@ -49,6 +61,10 @@ export class PracticeSession {
   get current() { return this.drill; }
   get active() { return this.drill.id !== 'free'; }
   get personalBest() { return this.bests[this.drill.id] ?? null; }
+  get receiver(): CatchReceiver | null {
+    if (this.drill.id === 'around-the-world') return WORLD_RECEIVERS[Math.min(this.stage, 3)];
+    return this.drill.receiver;
+  }
 
   select(id: PracticeDrillId) {
     if (this.active) this.attemptCounts[this.drill.id] = this.caught ? 1 : this.attempts;
@@ -56,6 +72,7 @@ export class PracticeSession {
     this.attempts = this.active ? this.attemptCounts[this.drill.id] ?? 1 : 0;
     if (this.active) this.attemptCounts[this.drill.id] = this.attempts;
     this.stableTicks = 0;
+    this.stage = 0;
     this.caught = false;
     this.ballWasAbove = false;
     this.attemptAdvancedSinceReset = false;
@@ -67,6 +84,7 @@ export class PracticeSession {
     else if (!this.attemptAdvancedSinceReset) this.attempts++;
     this.attemptCounts[this.drill.id] = this.attempts;
     this.stableTicks = 0;
+    this.stage = 0;
     this.caught = false;
     this.ballWasAbove = false;
     this.attemptAdvancedSinceReset = false;
@@ -74,6 +92,8 @@ export class PracticeSession {
 
   ignoreMotion() {
     this.ballWasAbove = false;
+    this.stableTicks = 0;
+    this.stage = 0;
   }
 
   observe(physics: KendamaPhysics): boolean {
@@ -88,6 +108,11 @@ export class PracticeSession {
     }
     this.stableTicks++;
     if (this.stableTicks < 24) return false;
+    if (this.drill.id === 'around-the-world') {
+      this.stage++;
+      this.stableTicks = 0;
+      if (this.stage < 4) return false;
+    }
     this.caught = true;
     if (this.personalBest === null || this.attempts < this.personalBest) {
       this.bests[this.drill.id] = this.attempts;
@@ -102,22 +127,19 @@ export class PracticeSession {
     if (this.caught) {
       return `${this.drill.label} caught · ${this.attempts} ${this.attempts === 1 ? 'attempt' : 'attempts'} · PB ${best}`;
     }
-    return `${this.drill.label} · attempt ${this.attempts} · PB ${best} · Press R or B to reset`;
+    const progress = this.drill.id === 'around-the-world' ? ` · ${this.stage}/4 · Next: ${WORLD_LABELS[this.stage]}` : '';
+    return `${this.drill.label}${progress} · attempt ${this.attempts} · PB ${best} · Press R or B to reset`;
   }
 
   private supported(physics: KendamaPhysics): boolean {
-    if (this.drill.id === 'big' || this.drill.id === 'small' || this.drill.id === 'base') {
-      return cupSupported(physics, this.drill.id, 0.08);
+    const receiver = this.receiver;
+    if (receiver === 'big' || receiver === 'small' || receiver === 'base') {
+      return cupSupported(physics, receiver, 0.08);
     }
     if (this.drill.id === 'big-bird') return this.still(physics) && stallSupported(physics, 'big');
     if (this.drill.id === 'small-bird') return this.still(physics) && stallSupported(physics, 'small');
     if (this.drill.id === 'handle-stall') return this.still(physics) && stallSupported(physics, 'handle');
-    if (this.drill.id !== 'spike' || !physics.touchingKen() || !this.still(physics)) return false;
-    const tip = new Vector3(0, DIM.spikeTipY, 0).applyQuaternion(physics.ken.rotation())
-      .add(physics.ken.translation()).sub(physics.ball.translation())
-      .applyQuaternion(new Quaternion().copy(physics.ball.rotation()).invert());
-    return tip.y > DIM.ballHoleLipY + 0.004 && tip.y < DIM.ballRadius - 0.002
-      && Math.hypot(tip.x, tip.z) < 0.008;
+    return receiver === 'spike' && spikeSupported(physics);
   }
 
   private still(physics: KendamaPhysics) {
@@ -132,6 +154,8 @@ export class PracticeSession {
     }
     if (!this.ballWasAbove || relativeHeight >= -ATTEMPT_HEIGHT_MARGIN) return;
     this.attempts++;
+    this.stage = 0;
+    this.stableTicks = 0;
     this.attemptCounts[this.drill.id] = this.attempts;
     this.ballWasAbove = false;
     this.attemptAdvancedSinceReset = true;

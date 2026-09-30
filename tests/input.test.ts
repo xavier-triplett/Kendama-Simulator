@@ -256,6 +256,38 @@ test('receiver shortcuts take the shortest route at triple angular speed', () =>
   assert.equal(f.intents(), 1);
 }));
 
+test('resize rebases an active drag without moving the grip and uses the new projection scale', () => withInputFixture(f => {
+  f.pointer('pointerdown', 0, 0);
+  f.pointer('pointermove', 100, 50);
+  f.step(120);
+  const before = f.pose();
+  f.setProjectionScale(0.004);
+  f.input.resize();
+  assert.deepEqual(f.pose(), before);
+  f.step(120);
+  assert.deepEqual(f.pose(), before, 'Resize must keep the commanded grip target.');
+  f.pointer('pointermove', 125, 75);
+  f.step(120);
+  assert.ok(Math.abs(f.physics.target.x - (before[0] + 0.1)) < 1e-10);
+  assert.ok(Math.abs(f.physics.target.y - (before[1] + 0.1)) < 1e-10);
+}));
+
+test('resize during a moving drag keeps the grip velocity continuous', () => withInputFixture(f => {
+  f.pointer('pointerdown', 0, 0);
+  f.pointer('pointermove', 200, 0);
+  f.step(3);
+  const previous = f.physics.target.x;
+  f.step();
+  const speed = (f.physics.target.x - previous) * 120;
+  f.input.resize();
+  const beforeStep = f.physics.target.x;
+  f.step();
+  const nextSpeed = (f.physics.target.x - beforeStep) * 120;
+  assert.ok(speed > 0.1, 'The grip must still be moving when the viewport changes.');
+  assert.ok(Math.abs(nextSpeed - speed) <= 60 / 120 + 1e-9,
+    'A viewport change must not stop the hand faster than its acceleration limit.');
+}));
+
 test('manual input starts from the unassisted grip position', () => withInputFixture(f => {
   f.input.setAssistOffset(new Vector3(0.02, 0.01, 0));
   f.step();

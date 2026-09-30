@@ -23,7 +23,8 @@ function addTamaGuideBand(material: THREE.MeshPhysicalMaterial): void {
 }
 
 /** Load the author's original meshes. Missing assets are fatal: no substitute shape. */
-export async function loadAuthenticModel(ballMaterial: THREE.MeshPhysicalMaterial) {
+export async function loadAuthenticModel(ballMaterial: THREE.MeshPhysicalMaterial,
+  onProgress: (percent: number) => void = () => undefined) {
   addTamaGuideBand(ballMaterial);
   const loader = new STLLoader();
   const ken = new THREE.Group();
@@ -33,11 +34,24 @@ export async function loadAuthenticModel(ballMaterial: THREE.MeshPhysicalMateria
   const wood = new THREE.MeshPhysicalMaterial({
     color: 0xc99a62, roughness: 0.48, clearcoat: 0.16, clearcoatRoughness: 0.5,
   });
-  const loaded = await Promise.all(SOURCE_FILES.map(async name => ({
-    name,
-    geometry: await loader.loadAsync(`/models/authentic/${encodeURIComponent(name)}`),
-  })));
+  const progress = SOURCE_FILES.map(() => 0);
+  const report = () => onProgress(Math.floor(progress.reduce((sum, value) => sum + value, 0) / progress.length));
+  const loaded = await Promise.all(SOURCE_FILES.map(async (name, index) => {
+    try {
+      const geometry = await loader.loadAsync(`${import.meta.env?.BASE_URL ?? './'}models/authentic/${encodeURIComponent(name)}`,
+        event => {
+          if (event.lengthComputable) progress[index] = event.loaded / event.total * 100;
+          report();
+        });
+      progress[index] = 100;
+      report();
+      return { name, geometry };
+    } catch {
+      throw new Error(`Could not download the model file ${name}. Check your connection and reload to retry.`);
+    }
+  }));
   for (const { name, geometry } of loaded) {
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
     // Three's crease utility uses a fixed coordinate hash tolerance. Compute in
     // original millimeters, before scaling to meters, to avoid centimeter-wide
     // normal buckets and visible bands across these small objects.

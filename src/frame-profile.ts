@@ -11,7 +11,6 @@ export class FrameProfile {
 
   constructor() {
     this.output.id = 'frame-profile';
-    this.output.style.cssText = 'position:fixed;right:16px;top:70px;z-index:20;padding:8px;background:#111d;color:white;font:12px monospace;pointer-events:none;white-space:pre';
     this.output.textContent = 'Measuring frames…';
     document.body.appendChild(this.output);
   }

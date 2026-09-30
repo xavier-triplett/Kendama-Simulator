@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
 import { RopeVisual } from '../src/rope-visual';
+import { CupSequence } from '../src/cup-sequence';
+import { createPhysics, BALL_ANCHOR, BALL_RADIUS, KEN_ANCHOR } from '../src/physics';
 
 function length(points: readonly Vector3[]): number {
   return points.slice(1).reduce((total, point, i) => total + point.distanceTo(points[i]), 0);
@@ -82,5 +84,57 @@ test('reset clears previous string motion and floor prevents sag below the groun
     const points = rope.update(a, b, 1 / 120);
     assert.ok(points.every(p => p.y >= -0.319250001));
     assert.ok(length(points) <= 0.400000001);
+  }
+});
+
+test('slack string excludes the ball while keeping its attachment and length exact', () => {
+  const rope = new RopeVisual();
+  const center = new Vector3(0.04, 0.45, 0);
+  const radius = 0.03004;
+  const a = new Vector3(-0.03, 0.42, -0.008);
+  const b = center.clone().add(new Vector3(0, 0.02959385, 0));
+  for (let tick = 0; tick < 600; tick++) {
+    center.x = 0.04 + Math.sin(Math.min(tick, 180) / 30) * 0.02;
+    b.copy(center).add(new Vector3(0, 0.02959385, 0));
+    const points = rope.update(a, b, 1 / 120, center, radius);
+    assert.ok(points[0].distanceTo(a) < 1e-12);
+    assert.ok(points.at(-1)!.distanceTo(b) < 1e-12);
+    for (const point of points.slice(1, -1)) assert.ok(point.distanceTo(center) >= radius - 1e-10);
+    assert.ok(length(points) <= 0.400000001, `Displayed length: ${length(points)}`);
+  }
+});
+
+test('visual rope stays outside the tama during physical Around the world catches', async () => {
+  const physics = await createPhysics();
+  try {
+    physics.setSpatialMode(false);
+    const demo = new CupSequence(physics);
+    const rope = new RopeVisual();
+    for (let tick = 0; tick < 1000 && !demo.failed; tick++) {
+      demo.advance(); physics.step();
+      const pose = physics.sample(1);
+      const center = pose.ballPosition;
+      const a = KEN_ANCHOR.clone().applyQuaternion(pose.kenRotation).add(pose.kenPosition);
+      const b = BALL_ANCHOR.clone().applyQuaternion(pose.ballRotation).add(center);
+      const points = rope.update(a, b, 1 / 120, center, BALL_RADIUS);
+      assert.ok(points[0].distanceTo(a) < 1e-12);
+      assert.ok(points.at(-1)!.distanceTo(b) < 1e-12);
+      assert.ok(length(points) <= 0.400000001, `Tick ${tick} length ${length(points)}`);
+      for (const point of points.slice(1, -1)) assert.ok(point.distanceTo(center) >= BALL_RADIUS - 1e-10);
+    }
+    assert.equal(demo.finished, true);
+  } finally { physics.dispose(); }
+});
+
+test('near-taut rope keeps its length bound when the ball attachment faces away from the ken', () => {
+  const center = new Vector3(0, 0.5, 0), b = new Vector3(0, 0.52959385, 0);
+  for (const separation of [0.398, 0.4]) {
+    const rope = new RopeVisual();
+    const a = b.clone().add(new Vector3(0, -separation, 0));
+    const points = rope.update(a, b, 0, center, 0.03004);
+    assert.ok(points[0].distanceTo(a) < 1e-12);
+    assert.ok(points.at(-1)!.distanceTo(b) < 1e-12);
+    assert.ok(length(points) <= 0.400000001, `Displayed length ${length(points)}`);
+    for (const point of points.slice(1, -1)) assert.ok(point.distanceTo(center) >= 0.03004 - 1e-10);
   }
 });

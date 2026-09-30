@@ -124,6 +124,16 @@ export class GripInput {
     this.pointerVertical.copy(this.project(this.startX, this.startY + 1, depth)).sub(origin);
   }
 
+  /** Re-measure pixel scale mid-drag. The grip keeps its motion so the
+   * hand acceleration limit also holds across a viewport change. */
+  resize(): void {
+    if (this.pointer === null || this.tilting || this.draggingRotation) return;
+    this.startX = this.lastX;
+    this.startY = this.lastY;
+    this.capturePointerFrame();
+    this.dragOrigin.copy(this.motion.target);
+  }
+
   /** Forget queued movement after reset/demo, preserving the current grip. */
   sync() {
     const hadAssist = this.assistApplied;
