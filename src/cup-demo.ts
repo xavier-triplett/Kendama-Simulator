@@ -1,6 +1,8 @@
 /** A single physical cup catch from the selected drill's presented reset. */
 import { Vector3 } from 'three';
-import { cupSupported, type CupKind } from './cup-contact';
+import { MODEL_DIMENSIONS as DIM } from './assembly';
+import { CatchCushion } from './catch-cushion';
+import { cupFeature, cupSupported, type CupKind } from './cup-contact';
 import { GripMotion } from './grip-motion';
 import { STEP, type KendamaPhysics } from './physics';
 
@@ -13,6 +15,7 @@ const TARGETS: Record<CupKind, { x: number; y: number; clearance: number }> = {
 
 export class CupDemo {
   private readonly grip = new GripMotion();
+  private readonly cushion = new CatchCushion();
   private tick = 0;
   finished = false;
   failed = false;
@@ -50,6 +53,13 @@ export class CupDemo {
     }
     this.grip.target.set(x, y + (this.physics.resetHeight - 0.45), 0);
     this.grip.targetAngle = this.physics.targetAngle;
+    const { rim, normal } = cupFeature(this.physics, this.kind);
+    const radius = this.kind === 'big' ? DIM.bigCupRadius
+      : this.kind === 'small' ? DIM.smallCupRadius : DIM.bottomCupRadius;
+    const offset = rim.sub(this.physics.ken.translation())
+      .addScaledVector(normal, Math.sqrt(DIM.ballRadius ** 2 - radius ** 2));
+    this.cushion.command(this.physics, this.grip, offset, this.tick >= 70,
+      this.tick >= 70 && this.physics.touchingKen());
     this.grip.advance(STEP);
     this.physics.target.copy(this.grip.position);
     this.physics.targetAngle = this.grip.angle;

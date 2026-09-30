@@ -2,11 +2,13 @@ import { Quaternion, Vector3 } from 'three';
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import type { KendamaPhysics } from './physics';
 import type { GripMotion } from './grip-motion';
+import { CatchCushion } from './catch-cushion';
 
 /** Toss from the current cup, turn the ken in flight, and receive the ball.
  * Following stops at cup contact so hand feedback cannot keep driving a roll.
  */
 export class CupTransfer {
+  private readonly cushion = new CatchCushion();
   private tick = 0;
   private stableTicks = 0;
   private readonly origin: Vector3;
@@ -51,18 +53,26 @@ export class CupTransfer {
       grip.target.copy(this.fixedTarget);
       grip.targetAngle = this.targetAngle;
     } else if (this.tick < 8) {
-      grip.target.copy(this.origin).add(new Vector3(0, this.launchHeight, 0));
+      // A sudden liftoff jolts a 3D catch into an unrealistic tumble (the cup wall
+      // isn't square to the push); plane mode has no out-of-plane spin to excite.
+      const height = p.spatial ? this.launchHeight * Math.min(1, this.tick / 6) : this.launchHeight;
+      grip.target.copy(this.origin).add(new Vector3(0, height, 0));
       grip.targetAngle = this.oldAngle;
     } else {
       grip.targetAngle = this.targetAngle;
       // Lead the freely flying ball by the hand smoother's response time.
       // Clearance leaves room for the complete ken while it rotates.
-      const clearance = this.tick - 8 < this.closeTick ? 0.145
-        : this.rimOffset.y + Math.sqrt(DIM.ballRadius ** 2 - this.radius ** 2);
+      const receivingHeight = this.rimOffset.y + Math.sqrt(DIM.ballRadius ** 2 - this.radius ** 2);
+      const closing = Math.max(0, Math.min(1, (this.tick - 8 - this.closeTick + 16) / 16));
+      const clearance = 0.145 + (receivingHeight - 0.145) * closing;
       grip.target.set(ball.x + velocity.x * 0.025 - this.rimOffset.x,
         Math.max(0.12, ball.y + velocity.y * 0.025 - clearance),
         ball.z + velocity.z * 0.025 - this.rimOffset.z);
     }
+    const offsetAtCatch = this.rimOffset.clone().add(new Vector3(0,
+      Math.sqrt(DIM.ballRadius ** 2 - this.radius ** 2), 0));
+    this.cushion.command(p, grip, offsetAtCatch,
+      this.tick > 28 && Math.abs(grip.angle - this.targetAngle) < 0.1, onCup);
     this.tick++;
   }
 }

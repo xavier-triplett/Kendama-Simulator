@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import type { KendamaPhysics } from './physics';
 import type { GripMotion } from './grip-motion';
 import { stallRim, stallSupported } from './stall-contact';
+import { CatchCushion } from './catch-cushion';
 
 const RECEIVING_ROLL = 0.3;
 const LAUNCH_TICKS = 8;
@@ -13,6 +14,7 @@ const CLEARANCE_TICKS = 40;
  * goes through the player's ordinary GripMotion; the ball is never modified.
  */
 export class SmallBirdTransfer {
+  private readonly cushion = new CatchCushion();
   private tick = 0;
   private contactTicks = 0;
   private settledTicks = 0;
@@ -66,6 +68,11 @@ export class SmallBirdTransfer {
         ball.z + velocity.z * 0.025 + rimOffset.z);
     }
     grip.targetAngle = this.tick < LAUNCH_TICKS ? this.startingRoll : RECEIVING_ROLL;
+    const offsetAtCatch = this.receivingRim.clone()
+      .sub(this.rimInBall.clone().applyQuaternion(physics.ball.rotation()));
+    this.cushion.command(physics, grip, offsetAtCatch,
+      this.tick > LAUNCH_TICKS + 20 && Math.abs(grip.angle - RECEIVING_ROLL) < 0.05,
+      stallSupported(physics, 'small'));
     this.tick++;
   }
 }

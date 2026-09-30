@@ -1,4 +1,5 @@
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
+import { CatchCushion } from './catch-cushion';
 import { STEP, type KendamaPhysics } from './physics';
 import { GripMotion } from './grip-motion';
 import { commandBirdLaunch } from './bird-launch';
@@ -16,6 +17,7 @@ const STALL_KINDS: StallKind[] = ['big', 'small', 'handle'];
  */
 export class StallSequence {
   private readonly grip = new GripMotion();
+  private readonly cushion = new CatchCushion();
   private stage = 0;
   private tick = 0;
   private transfer: SmallBirdTransfer | HandleStallTransfer | HandleSpikeTransfer | null = null;
@@ -51,7 +53,13 @@ export class StallSequence {
         : this.stage === 2 ? new HandleStallTransfer(this.physics, this.grip)
           : new HandleSpikeTransfer(this.physics, this.grip);
     }
-    if (this.stage === 0) commandBirdLaunch(this.tick, this.physics, this.grip);
+    if (this.stage === 0) {
+      commandBirdLaunch(this.tick, this.physics, this.grip);
+      const offset = new Vector3(-0.035, 0.061, 0).applyQuaternion(
+        new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.grip.targetAngle));
+      this.cushion.command(this.physics, this.grip, offset, this.tick >= 70,
+        this.tick >= 70 && stallSupported(this.physics, 'big'));
+    }
     else this.transfer!.advance();
     if (!this.physics.spatial) this.grip.target.z = 0;
     this.grip.advance(STEP);

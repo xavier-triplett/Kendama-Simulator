@@ -2,9 +2,11 @@ import { Quaternion, Vector3 } from 'three';
 import type { GripMotion } from './grip-motion';
 import type { KendamaPhysics } from './physics';
 import { stallRim, stallSupported } from './stall-contact';
+import { CatchCushion } from './catch-cushion';
 
 /** Toss from small bird onto the upper edge of the sideways base cup. */
 export class HandleStallTransfer {
+  private readonly cushion = new CatchCushion();
   private readonly origin: Vector3;
   private readonly startAngle: number;
   private readonly rim = stallRim('handle').applyQuaternion(
@@ -68,6 +70,10 @@ export class HandleStallTransfer {
       }
     }
     grip.target.y = Math.max(0.12, grip.target.y);
+    const offsetAtCatch = this.rim.clone().sub(this.rimInBall.clone().applyQuaternion(p.ball.rotation()));
+    this.cushion.command(p, grip, offsetAtCatch,
+      this.tick > (this.fromHanging ? 70 : 28) && Math.abs(grip.angle - Math.PI / 2) < 0.05,
+      this.supported);
     this.tick++;
   }
 }

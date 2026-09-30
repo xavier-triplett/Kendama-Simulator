@@ -3,9 +3,11 @@ import { MODEL_DIMENSIONS as DIM } from './assembly';
 import type { GripMotion } from './grip-motion';
 import type { KendamaPhysics } from './physics';
 import profile from './tama-profile.json';
+import { CatchCushion } from './catch-cushion';
 
 /** Normal hand targets for a handle-stall toss and a quarter turn to the spike. */
 export class HandleSpikeTransfer {
+  private readonly cushion = new CatchCushion();
   private readonly origin: Vector3;
   private readonly startAngle: number;
   private readonly finishAngle: number;
@@ -42,16 +44,29 @@ export class HandleSpikeTransfer {
     if (this.supportTicks >= 6 && !this.frozen) this.frozen = grip.position.clone();
     this.ready = this.frozen !== null && this.stableTicks >= 72;
 
+    const offsetAtCatch = new Vector3(0, DIM.spikeTipY, 0)
+      .applyQuaternion(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.finishAngle))
+      .sub(new Vector3(0, DIM.spikeTipY - 0.0535, 0).applyQuaternion(p.ball.rotation()));
+    // The hole's actual opening, not its seated depth, sets where the spike must
+    // first arrive: lead toward that entry point, not where it ends up once in.
+    const entryLean = new Vector3(0, DIM.spikeTipY, 0)
+      .applyQuaternion(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.finishAngle))
+      .sub(new Vector3(0, DIM.ballHoleLipY, 0).applyQuaternion(p.ball.rotation()));
     if (this.frozen) grip.target.copy(this.frozen);
-    else if (this.tick < 8) {
-      grip.target.copy(this.origin).add(new Vector3(0, 0.12, 0));
+    else if (this.tick < 24) {
+      grip.target.copy(this.origin).add(new Vector3(0, 0.12 * Math.min(1, this.tick / 16), 0));
       grip.targetAngle = this.startAngle;
     } else {
       grip.targetAngle = this.finishAngle;
-      const clearance = this.tick - 8 < 35 ? 0.145 : 0.0535;
-      grip.target.copy(ball).addScaledVector(velocity, 0.025).add(new Vector3(0, -clearance, 0));
+      const clearance = this.tick - 24 < 35 ? 0.145 : 0.0535;
+      // A tilted hole carried over from the previous catch must not be met
+      // square; lead the spike toward where the ball's own bore actually is.
+      grip.target.copy(ball).addScaledVector(velocity, 0.025)
+        .add(new Vector3(0, -clearance, 0)).sub(new Vector3(entryLean.x, 0, entryLean.z));
     }
     grip.target.y = Math.max(0.12, grip.target.y);
+    this.cushion.command(p, grip, offsetAtCatch,
+      this.tick > 28 && Math.abs(grip.angle - this.finishAngle) < 0.05, this.supported);
     this.tick++;
   }
 }

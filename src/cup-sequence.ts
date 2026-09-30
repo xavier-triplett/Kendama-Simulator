@@ -1,9 +1,10 @@
 import { MODEL_DIMENSIONS as DIM } from './assembly';
+import { CatchCushion } from './catch-cushion';
 import { BALL_ANCHOR, KEN_ANCHOR, STEP, type KendamaPhysics } from './physics';
 import { GripMotion } from './grip-motion';
 import { CupTransfer } from './cup-transfer';
 import { BaseSpikeTransfer } from './base-spike-transfer';
-import { cupSupported } from './cup-contact';
+import { cupFeature, cupSupported } from './cup-contact';
 
 export const CUP_SEQUENCE_LABELS = ['Big cup', 'Small cup', 'Base cup', 'Spike'] as const;
 const STAGE_TICKS = 240;
@@ -14,6 +15,7 @@ const STAGE_TICKS = 240;
  */
 export class CupSequence {
   private readonly grip = new GripMotion();
+  private readonly cushion = new CatchCushion();
   private stage = 0;
   private tick = 0;
   private transfer: CupTransfer | BaseSpikeTransfer | null = null;
@@ -75,5 +77,10 @@ export class CupSequence {
     const depth = this.physics.spatial ? (KEN_ANCHOR.z - BALL_ANCHOR.z) * progress : 0;
     this.grip.target.set(x, y + (this.physics.resetHeight - 0.45), depth);
     this.grip.targetAngle = roll;
+    const { rim, normal } = cupFeature(this.physics, 'big');
+    const offset = rim.sub(this.physics.ken.translation())
+      .addScaledVector(normal, Math.sqrt(DIM.ballRadius ** 2 - DIM.bigCupRadius ** 2));
+    this.cushion.command(this.physics, this.grip, offset, this.tick >= 70 && normal.y > 0.95,
+      this.tick >= 70 && this.physics.touchingKen());
   }
 }

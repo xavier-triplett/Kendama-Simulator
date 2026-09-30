@@ -3,11 +3,13 @@ import { MODEL_DIMENSIONS as DIM } from './assembly';
 import type { GripMotion } from './grip-motion';
 import type { KendamaPhysics } from './physics';
 import profile from './tama-profile.json';
+import { CatchCushion } from './catch-cushion';
 
 /** A physical base-cup toss followed by a half turn and a spike catch.
  * Reads the ball to aim the hand; only ordinary hand targets are changed.
  */
 export class BaseSpikeTransfer {
+  private readonly cushion = new CatchCushion();
   private readonly origin: Vector3;
   private readonly baseAngle: number;
   private readonly turnDirection: number;
@@ -44,19 +46,33 @@ export class BaseSpikeTransfer {
     if (this.supportTicks >= 6 && !this.frozen) this.frozen = grip.position.clone();
     this.ready = this.frozen !== null && this.supported && velocity.length() < 0.05;
 
+    const offsetAtCatch = new Vector3(0, DIM.spikeTipY, 0)
+      .applyQuaternion(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.finishAngle))
+      .sub(new Vector3(0, DIM.spikeTipY - 0.0535, 0).applyQuaternion(p.ball.rotation()));
+    // A 3D toss needs more altitude and an earlier turn than the flat case: the
+    // spin fix behind it leaves the ken less time to square up before contact.
+    const liftTicks = p.spatial ? 20 : 12;
+    const liftHeight = p.spatial ? 0.4 : 0.2;
+    const rollTick = p.spatial ? 8 : Infinity;
+    if (this.tick >= rollTick) grip.targetAngle = this.finishAngle;
     if (this.frozen) {
       grip.target.copy(this.frozen);
-    } else if (this.tick < 12) {
-      grip.target.copy(this.origin).add(new Vector3(0, 0.2, 0));
-      grip.targetAngle = this.baseAngle;
+    } else if (this.tick < liftTicks) {
+      grip.target.copy(this.origin).add(new Vector3(0, liftHeight, 0));
+      if (this.tick < rollTick) grip.targetAngle = this.baseAngle;
     } else {
-      const flightTick = this.tick - 12;
+      const flightTick = this.tick - liftTicks;
       if (flightTick >= 3) grip.targetAngle = this.finishAngle;
       const clearance = flightTick < 55 ? 0.145 : 0.0535;
       const side = this.turnDirection * 0.02 * Math.sin(Math.PI * Math.min(1, flightTick / 55));
-      grip.target.copy(ball).addScaledVector(velocity, 0.025).add(new Vector3(side, -clearance, 0));
+      // A tilted hole carried over from the previous catch must not be met
+      // square; lead the spike toward where the ball's own bore actually is.
+      grip.target.copy(ball).addScaledVector(velocity, 0.025)
+        .add(new Vector3(side, -clearance, 0)).sub(new Vector3(offsetAtCatch.x, 0, offsetAtCatch.z));
     }
     grip.target.y = Math.max(0.12, grip.target.y);
+    this.cushion.command(p, grip, offsetAtCatch,
+      this.tick > 40 && Math.abs(grip.angle - this.finishAngle) < 0.05, this.supported);
     this.tick++;
   }
 }
