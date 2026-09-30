@@ -34,7 +34,12 @@ const TAUT_DISTANCE_TOLERANCE = 0.0001;
 const STRING_DRAPE_ANGLE = 0.2;
 const STRING_RADIUS = 0.001;
 const STRING_SAMPLES = 48;
-type KenSolid = { origin: Vector3; axis: Vector3; profile: number[][] };
+type KenSolid = { origin: Vector3; axis: Vector3; profile: number[][]; stringMount?: boolean };
+// Ken contacts are detected but left unsolved while a plane-mode ball rolls
+// off a rounded ridge; the floor keeps solving normally.
+const KEN_SOLVER_GROUPS = ((0x0001 << 16) | 0xffff) >>> 0;
+const BALL_SOLVER_GROUPS = 0xffffffff;
+const ROLLING_OFF_SOLVER_GROUPS = ((0xffff << 16) | 0xfffe) >>> 0;
 const UP = new Vector3(0, 1, 0);
 export const CUP_RIM = new Vector3(...DIM.bigCupRim);
 const CUP_NORMAL = new Vector3(-1, 0, 0);
@@ -84,6 +89,15 @@ export class KendamaPhysics {
   private readonly kenInverse = new Quaternion();
   private readonly ballRotation = new Quaternion();
   private readonly kenSolids: KenSolid[] = [];
+  private readonly ballInverse = new Quaternion();
+  private readonly perchCenter = new Vector3();
+  private readonly perchPoint = new Vector3();
+  private readonly perchLocal = new Vector3();
+  // The spike tip and cup rim edges that seat inside the tama's hole.
+  private readonly holeFeatures: Vector3[] = [];
+  private perchTime = 0;
+  /** A plane-mode tama leaving a rounded ridge passes the ken until clear. */
+  rollingOff = false;
 
   constructor(readonly resetHeight = 0.45) {
     this.world = new RAPIER.World(toPhysicsVector({ x: 0, y: -9.81, z: 0 }));
@@ -115,20 +129,31 @@ export class KendamaPhysics {
         for (let j = 0; j < 20; j++) vertices.push(r * Math.cos(j * Math.PI / 10), y, r * Math.sin(j * Math.PI / 10));
       }
       createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
-        .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
+        .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION)
+        .setSolverGroups(KEN_SOLVER_GROUPS), this.ken);
     }
     const crossProfile = measuredProfiles.sarado.map(pair => pair.map(value => value / 1000));
+    this.kenSolids.push({ origin: new Vector3(0, DIM.saradoY, 0), axis: new Vector3(1, 0, 0), profile: crossProfile,
+      stringMount: true });
     for (let i = 0; i < crossProfile.length - 1; i++) {
       const vertices: number[] = [];
       for (const [x, r] of [crossProfile[i], crossProfile[i + 1]]) {
         for (let j = 0; j < 20; j++) vertices.push(x, DIM.saradoY + r * Math.cos(j * Math.PI / 10), r * Math.sin(j * Math.PI / 10));
       }
       createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(vertices))!
-        .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
+        .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION)
+        .setSolverGroups(KEN_SOLVER_GROUPS), this.ken);
     }
     this.makeCup(CUP_RIM, CUP_NORMAL, DIM.bigCupRadius, DIM.bigCupDepth, cupProfiles['Big Cup'].outer);
     this.makeCup(new Vector3(...DIM.smallCupRim), new Vector3(1, 0, 0), DIM.smallCupRadius, DIM.smallCupDepth, cupProfiles['Small Cup'].outer);
     this.makeCup(new Vector3(...DIM.bottomCupRim), new Vector3(0, -1, 0), DIM.bottomCupRadius, DIM.bottomCupDepth, cupProfiles['Bottom Cup'].outer);
+    const bigRim = cupProfiles['Big Cup'].outer.at(-1)![1] / 1000;
+    const smallRim = cupProfiles['Small Cup'].outer.at(-1)![1] / 1000;
+    const baseRim = cupProfiles['Bottom Cup'].outer.at(-1)![1] / 1000;
+    this.holeFeatures.push(new Vector3(0, DIM.spikeTipY, 0),
+      new Vector3(DIM.bigCupRim[0], DIM.saradoY + bigRim, 0), new Vector3(DIM.bigCupRim[0], DIM.saradoY - bigRim, 0),
+      new Vector3(DIM.smallCupRim[0], DIM.saradoY + smallRim, 0), new Vector3(DIM.smallCupRim[0], DIM.saradoY - smallRim, 0),
+      new Vector3(baseRim, DIM.bottomCupRim[1], 0), new Vector3(-baseRim, DIM.bottomCupRim[1], 0));
     this.kenSolids.push({ origin: new Vector3(0, DIM.spikeShoulderY, 0), axis: new Vector3(0, 1, 0),
       profile: cupProfiles.Spike.outer.map(pair => pair.map(value => value / 1000)) });
     const spikeVertices: number[] = [];
@@ -139,12 +164,14 @@ export class KendamaPhysics {
       }
     }
     const spikeCollider = createMetricCollider(this.world, RAPIER.ColliderDesc.convexHull(new Float32Array(spikeVertices))!
-      .setMass(0.003).setFriction(SPIKE_FRICTION).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
+      .setMass(0.003).setFriction(SPIKE_FRICTION).setRestitution(KEN_TAMA_RESTITUTION)
+        .setSolverGroups(KEN_SOLVER_GROUPS), this.ken);
     // Analytic support inside the measured rounded spike tip improves narrow
     // contact robustness without changing the spike's exterior envelope.
     const tipCollider = createMetricCollider(this.world, RAPIER.ColliderDesc.ball(0.00075)
       .setTranslation(0, DIM.spikeTipY - 0.00075, 0)
-      .setMass(0).setFriction(SPIKE_FRICTION).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
+      .setMass(0).setFriction(SPIKE_FRICTION).setRestitution(KEN_TAMA_RESTITUTION)
+        .setSolverGroups(KEN_SOLVER_GROUPS), this.ken);
     this.ball = createMetricBody(this.world, RAPIER.RigidBodyDesc.dynamic()
       .enabledTranslations(true, true, false).enabledRotations(false, false, true)
       .setCcdEnabled(true).setCanSleep(false).setLinearDamping(TAMA_LINEAR_DAMPING).setAngularDamping(TAMA_ANGULAR_DAMPING)
@@ -214,7 +241,8 @@ export class KendamaPhysics {
       const shape = RAPIER.ColliderDesc.convexHull(vertices);
       if (!shape) throw new Error('Could not build a measured cup collider');
       createMetricCollider(this.world, shape.setMass(0.00936 / pieces.length)
-        .setFriction(0.7).setRestitution(KEN_TAMA_RESTITUTION), this.ken);
+        .setFriction(0.7).setRestitution(KEN_TAMA_RESTITUTION)
+        .setSolverGroups(KEN_SOLVER_GROUPS), this.ken);
     }
   }
 
@@ -274,6 +302,9 @@ export class KendamaPhysics {
   resetBall() {
     this.lastStepHadKenContact = false;
     this.contactEvents.clear();
+    this.perchTime = 0;
+    this.rollingOff = false;
+    for (const collider of this.ballColliders) collider.setSolverGroups(BALL_SOLVER_GROUPS);
     // Align the string attachment above the ball's center so gravity creates no
     // pendulum swing or initial torque. Keep the string at its maximum length.
     const ballRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
@@ -377,6 +408,7 @@ export class KendamaPhysics {
       this.ken.setNextKinematicTranslation(this.scratch.copy(this.previousKen).lerp(this.target, alpha));
       this.ken.setNextKinematicRotation(this.interpolatedKenRotation.copy(this.previousKenRotation).slerp(rotation, alpha));
       this.tamaContact.update();
+      if (this.rollingOff) for (const collider of this.ballColliders) collider.setSolverGroups(ROLLING_OFF_SOLVER_GROUPS);
       this.applyAirDrag(dt);
       this.translationFrame.step(this.contactEvents);
       this.contactEvents.drainContactForceEvents(event => {
@@ -391,6 +423,88 @@ export class KendamaPhysics {
       this.rubStringOnKen(dt);
     }
     this.world.timestep = STEP;
+    this.rollOffRidges();
+  }
+
+  private rollOffRidges() {
+    // Plane practice forbids sideways motion, so a tama perched on the rounded
+    // handle, sarado, spike or outside of a cup would balance forever. In 3D it
+    // rolls off sideways; after that time, let it fall past the ridge instead.
+    if (this.spatial) return;
+    if (this.rollingOff) {
+      if (this.touchingKen()) return;
+      this.rollingOff = false;
+      for (const collider of this.ballColliders) collider.setSolverGroups(BALL_SOLVER_GROUPS);
+      return;
+    }
+    const center = this.perchCenter.copy(this.ball.translation());
+    const kenPosition = this.nextKenAnchor.copy(this.ken.translation());
+    this.kenInverse.copy(this.ken.rotation()).invert();
+    this.ballInverse.copy(this.ball.rotation()).invert();
+    const kenRotation = this.bodyRotation.copy(this.ken.rotation());
+    for (const feature of this.holeFeatures) {
+      const local = this.perchLocal.copy(feature).applyQuaternion(kenRotation).add(kenPosition).sub(center)
+        .applyQuaternion(this.ballInverse);
+      if (local.y > DIM.ballHoleLipY - 0.001 && local.y < DIM.ballRadius - 0.002
+        && Math.hypot(local.x, local.z) < DIM.ballHoleRadius + 0.001) {
+        this.perchTime = 0;
+        return;
+      }
+    }
+    let touching = false, stable = false, ridge = Infinity;
+    for (const collider of this.ballColliders) {
+      this.world.contactPairsWith(collider, other => {
+        if (stable || other.parent()?.handle !== this.ken.handle || !collisionGroupsAllowContact(collider, other)) return;
+        this.world.contactPair(collider, other, manifold => {
+          for (let index = 0; index < manifold.numSolverContacts() && !stable; index++) {
+            if (manifold.solverContactDist(index) > 0.0002 * PHYSICS_UNITS_PER_METER) continue;
+            touching = true;
+            const point = this.perchPoint.copy(manifold.solverContactPoint(index)).divideScalar(PHYSICS_UNITS_PER_METER);
+            // A ken edge inside the tama's hole cannot roll out sideways; a hole
+            // merely resting on a wide rounded surface still can.
+            const local = this.perchLocal.copy(point).sub(center).applyQuaternion(this.ballInverse);
+            if (Math.hypot(local.x, local.z) < DIM.ballHoleRadius + 0.0012
+              && local.y > DIM.ballHoleLipY + 0.001 && local.y < DIM.ballRadius - 0.003) {
+              stable = true;
+              continue;
+            }
+            point.sub(kenPosition).applyQuaternion(this.kenInverse);
+            const ballLocal = this.perchLocal.copy(center).sub(kenPosition).applyQuaternion(this.kenInverse);
+            let gap = Infinity, pointRadial = 0, centerRadial = 0;
+            for (const { origin, axis, profile } of this.kenSolids) {
+              const height = (point.x - origin.x) * axis.x + (point.y - origin.y) * axis.y + (point.z - origin.z) * axis.z;
+              if (height < profile[0][0] || height > profile[profile.length - 1][0]) continue;
+              let next = 1;
+              while (profile[next][0] < height) next++;
+              const low = profile[next - 1], high = profile[next];
+              const radius = low[1] + (high[1] - low[1]) * (height - low[0]) / (high[0] - low[0] || 1);
+              const radial = Math.sqrt(Math.max(0, point.distanceToSquared(origin) - height * height));
+              if (Math.abs(radial - radius) >= gap) continue;
+              gap = Math.abs(radial - radius);
+              pointRadial = radial;
+              const centerHeight = (ballLocal.x - origin.x) * axis.x + (ballLocal.y - origin.y) * axis.y
+                + (ballLocal.z - origin.z) * axis.z;
+              centerRadial = Math.sqrt(Math.max(0, ballLocal.distanceToSquared(origin) - centerHeight * centerHeight));
+            }
+            // Inside a cup the surface curves up around the tama in every direction.
+            if (gap < Infinity && centerRadial < pointRadial) stable = true;
+            else ridge = Math.min(ridge, gap < Infinity ? pointRadial : 0);
+          }
+        });
+      });
+      if (stable) break;
+    }
+    if (!touching || stable) {
+      this.perchTime = 0;
+      return;
+    }
+    this.perchTime += STEP;
+    // Rolling off a ridge of radius r grows at sqrt(5g / 7(R + r)); a 0.001 rad
+    // disturbance reaches 0.6 rad after ln(600) of those growth times.
+    const gravity = Math.abs(this.world.gravity.y) / PHYSICS_UNITS_PER_METER;
+    if (this.perchTime < Math.log(600) / Math.sqrt(5 * gravity / (7 * (BALL_RADIUS + ridge)))) return;
+    this.rollingOff = true;
+    this.perchTime = 0;
   }
 
   private applyAirDrag(dt: number) {
@@ -471,7 +585,8 @@ export class KendamaPhysics {
       const point = this.stringPoint.lerpVectors(anchor, ballAnchor, along).sub(kenPosition)
         .applyQuaternion(this.kenInverse);
       let depth = -Infinity;
-      for (const { origin, axis, profile } of this.kenSolids) {
+      for (const { origin, axis, profile, stringMount } of this.kenSolids) {
+        if (stringMount) continue;
         const dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - origin.z;
         const height = dx * axis.x + dy * axis.y + dz * axis.z;
         if (height < profile[0][0] || height > profile[profile.length - 1][0]) continue;

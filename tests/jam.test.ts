@@ -56,6 +56,14 @@ function assertRimOutsideSolidBall(physics: KendamaPhysics, context: string) {
 
 /** A rim must not cross the solid shell and engage faces inside its convex pieces. */
 function assertShallowContact(physics: KendamaPhysics, context: string) {
+  assert.equal(physics.world.impulseJoints.len(), 1, 'Only the string joint may connect the bodies.');
+  physics.world.impulseJoints.forEach(joint => {
+    assert.notEqual(joint.type(), RAPIER.JointType.Fixed, 'Contact must never create an attachment.');
+    assert.equal(joint.contactsEnabled(), true);
+  });
+  assert.equal(physics.ball.isDynamic(), true);
+  // A plane-mode ball rolling off a rounded ridge deliberately passes the ken.
+  if (physics.rollingOff) return;
   assertRimOutsideSolidBall(physics, context);
   // Manifolds retain pre-solver distances and occasionally obsolete features.
   // Query the shapes at their corrected poses instead of counting those as overlap.
@@ -70,12 +78,6 @@ function assertShallowContact(physics: KendamaPhysics, context: string) {
   }
   assert.ok(penetration < 0.0015,
     `${context}: solid contact penetrated ${(penetration * 1000).toFixed(3)} mm.`);
-  assert.equal(physics.world.impulseJoints.len(), 1, 'Only the string joint may connect the bodies.');
-  physics.world.impulseJoints.forEach(joint => {
-    assert.notEqual(joint.type(), RAPIER.JointType.Fixed, 'Contact must never create an attachment.');
-    assert.equal(joint.contactsEnabled(), true);
-  });
-  assert.equal(physics.ball.isDynamic(), true);
 }
 
 function holdInverted(physics: KendamaPhysics, context: string) {

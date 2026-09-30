@@ -22,7 +22,7 @@ Open the localhost URL printed by Vite. `npm run build` checks TypeScript and bu
 
 ## Play
 
-The game opens in **Free 3D**. **V** switches between full depth/rotation and **Plane Practice**, resetting the toy. Plane Practice keeps both bodies in the same XY plane for learning alignment. The ken follows your hand; the ball remains free under gravity, contact, and string tension.
+The game opens in **Free 3D**. **V** switches between full depth/rotation and **Plane Practice**, resetting the toy. Plane Practice keeps both bodies in the same XY plane for learning alignment. Because the ball cannot roll sideways there, a ball resting only on the rounded handle, sarado, spike, or outside of a cup is released after the time it would take to roll off in 3D (about half a second) and falls past the ken; catches in a cup, on the spike, and in stalls and birds stay put. The ken follows your hand; the ball remains free under gravity, contact, and string tension.
 
 | Action | Mouse / keyboard |
 | --- | --- |

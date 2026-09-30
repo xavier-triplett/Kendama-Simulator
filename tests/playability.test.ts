@@ -93,6 +93,26 @@ test('the ball collides with the shaft and cannot pass through the ken', async (
   } finally { physics.dispose(); }
 });
 
+test('plane practice lets a ball perched on the rounded ken roll off as it would in 3D', async () => {
+  const physics = await createPhysics(0.45 + 0.9144);
+  try {
+    physics.setSpatialMode(false);
+    physics.reset(-Math.PI / 2);
+    const ken = physics.ken.translation();
+    physics.ball.setTranslation({ x: ken.x - 0.06, y: ken.y + 0.13, z: 0 }, true);
+    let restingTicks = 0, leftAfter = -1;
+    for (let tick = 0; tick < 480 && leftAfter < 0; tick++) {
+      physics.step();
+      const speed = Math.hypot(physics.ball.linvel().x, physics.ball.linvel().y);
+      if (physics.touchingKen() && speed < 0.03) restingTicks++;
+      if (restingTicks > 12 && physics.ball.translation().y < ken.y - 0.1) leftAfter = tick;
+    }
+    assert.ok(restingTicks > 12, 'The ball must first come to rest on the ken.');
+    assert.ok(leftAfter > 0, 'A ball on a rounded ridge must not balance there indefinitely.');
+    assert.equal(physics.world.impulseJoints.len(), 1);
+  } finally { physics.dispose(); }
+});
+
 test('the cup practice replay keeps catching after idle, reset, contact, and arbitrary play without attachments', async () => {
   const physics = await createPhysics();
   const path: number[][] = JSON.parse(readFileSync(new URL('./cup-catch-path.json', import.meta.url), 'utf8'));
