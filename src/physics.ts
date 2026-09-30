@@ -7,7 +7,8 @@ import { createTamaColliders } from './tama-collider';
 import { collisionGroupsAllowContact, TamaContactModel } from './tama-contact';
 import { MetricBody, createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER, toPhysicsVector } from './physics-units';
 import { TranslationFrame } from './translation-frame';
-import { TAMA_MASS, TAMA_LINEAR_DAMPING, TAMA_ANGULAR_DAMPING, KEN_TAMA_RESTITUTION, FLOOR_RESTITUTION, SPIKE_FRICTION } from './materials';
+import { TAMA_MASS, TAMA_LINEAR_DAMPING, TAMA_ANGULAR_DAMPING, KEN_TAMA_RESTITUTION, FLOOR_RESTITUTION, SPIKE_FRICTION,
+  STRING_KEN_FRICTION } from './materials';
 
 export const STEP = 1 / 120;
 export const MAX_PHYSICS_SUBSTEPS = 16;
@@ -28,6 +29,12 @@ const BALL_DRAG = 0.5 * AIR_DENSITY * BALL_DRAG_COEFFICIENT * Math.PI * BALL_RAD
 const TAUT_SWING_DAMPING = 0.02;
 const TAUT_TUMBLE_DAMPING = 0.8;
 const TAUT_DISTANCE_TOLERANCE = 0.0001;
+// A hanging string already drapes about 0.1 rad over the base cup rim; that
+// resting contact is part of the calibrated cord losses above.
+const STRING_DRAPE_ANGLE = 0.2;
+const STRING_RADIUS = 0.001;
+const STRING_SAMPLES = 48;
+type KenSolid = { origin: Vector3; axis: Vector3; profile: number[][] };
 const UP = new Vector3(0, 1, 0);
 export const CUP_RIM = new Vector3(...DIM.bigCupRim);
 const CUP_NORMAL = new Vector3(-1, 0, 0);
@@ -73,6 +80,10 @@ export class KendamaPhysics {
   private readonly direction = new Vector3();
   private readonly scratch = new Vector3();
   private readonly tumble = new Vector3();
+  private readonly stringPoint = new Vector3();
+  private readonly kenInverse = new Quaternion();
+  private readonly ballRotation = new Quaternion();
+  private readonly kenSolids: KenSolid[] = [];
 
   constructor(readonly resetHeight = 0.45) {
     this.world = new RAPIER.World(toPhysicsVector({ x: 0, y: -9.81, z: 0 }));
@@ -97,6 +108,7 @@ export class KendamaPhysics {
     // Convex rings follow the turned handle instead of filling the flared shape
     // with one oversized primitive. The bottom opening remains a separate cup.
     const handleProfile = measuredProfiles.shaft.map(pair => pair.map(value => value / 1000));
+    this.kenSolids.push({ origin: new Vector3(), axis: new Vector3(0, 1, 0), profile: handleProfile });
     for (let i = 0; i < handleProfile.length - 1; i++) {
       const vertices: number[] = [];
       for (const [y, r] of [handleProfile[i], handleProfile[i + 1]]) {
@@ -117,6 +129,8 @@ export class KendamaPhysics {
     this.makeCup(CUP_RIM, CUP_NORMAL, DIM.bigCupRadius, DIM.bigCupDepth, cupProfiles['Big Cup'].outer);
     this.makeCup(new Vector3(...DIM.smallCupRim), new Vector3(1, 0, 0), DIM.smallCupRadius, DIM.smallCupDepth, cupProfiles['Small Cup'].outer);
     this.makeCup(new Vector3(...DIM.bottomCupRim), new Vector3(0, -1, 0), DIM.bottomCupRadius, DIM.bottomCupDepth, cupProfiles['Bottom Cup'].outer);
+    this.kenSolids.push({ origin: new Vector3(0, DIM.spikeShoulderY, 0), axis: new Vector3(0, 1, 0),
+      profile: cupProfiles.Spike.outer.map(pair => pair.map(value => value / 1000)) });
     const spikeVertices: number[] = [];
     for (const [heightMm, radiusMm] of cupProfiles.Spike.outer) {
       for (let i = 0; i < 24; i++) {
@@ -161,6 +175,7 @@ export class KendamaPhysics {
     const profile = sourceProfile.map(pair => pair.map(value => value / 1000));
     const height = profile[profile.length - 1][0];
     const floor = height - depth;
+    this.kenSolids.push({ origin: rim.clone().addScaledVector(normal, -height), axis: normal.clone(), profile });
     const sphereRadius = (radius * radius + depth * depth) / (2 * depth);
     const sphereCenter = height + sphereRadius - depth;
     const stations = [...new Set([...profile.map(p => p[0]).filter(z => z < floor), floor, height,
@@ -373,6 +388,7 @@ export class KendamaPhysics {
       });
       this.limitRope();
       this.dampTautSwing(dt);
+      this.rubStringOnKen(dt);
     }
     this.world.timestep = STEP;
   }
@@ -432,6 +448,59 @@ export class KendamaPhysics {
     spin.addScaledVector(tumble, Math.expm1(-TAUT_TUMBLE_DAMPING * dt));
     if (!this.spatial) { spin.x = 0; spin.y = 0; }
     this.ball.setAngvel(spin, true);
+  }
+
+  private rubStringOnKen(dt: number) {
+    // The drawn string passes through the ken, but a real one is dragged over
+    // its wood and wraps it. Capstan friction T(1 - e^(-mu theta)) resists
+    // sliding for the bend angle a straight string would need to clear the ken.
+    // The sarado carries the string hole, so its contact is knot loss instead.
+    const kenRotation = this.bodyRotation.copy(this.ken.rotation());
+    const anchor = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(kenRotation)
+      .add(this.scratch.copy(this.ken.translation()));
+    const ballAnchor = this.ballArm.copy(BALL_ANCHOR).applyQuaternion(this.ballRotation.copy(this.ball.rotation()))
+      .add(this.scratch.copy(this.ball.translation()));
+    const direction = this.direction.copy(ballAnchor).sub(anchor);
+    const length = direction.length();
+    if (length < ROPE_LENGTH - TAUT_DISTANCE_TOLERANCE) return;
+    this.kenInverse.copy(kenRotation).invert();
+    const kenPosition = this.nextKenAnchor.copy(this.ken.translation());
+    let wrap = 0;
+    for (let sample = 1; sample < STRING_SAMPLES; sample++) {
+      const along = sample / STRING_SAMPLES;
+      const point = this.stringPoint.lerpVectors(anchor, ballAnchor, along).sub(kenPosition)
+        .applyQuaternion(this.kenInverse);
+      let depth = -Infinity;
+      for (const { origin, axis, profile } of this.kenSolids) {
+        const dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - origin.z;
+        const height = dx * axis.x + dy * axis.y + dz * axis.z;
+        if (height < profile[0][0] || height > profile[profile.length - 1][0]) continue;
+        let index = 1;
+        while (profile[index][0] < height) index++;
+        const low = profile[index - 1], high = profile[index];
+        const radius = low[1] + (high[1] - low[1]) * (height - low[0]) / (high[0] - low[0] || 1);
+        const radial = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - height * height));
+        depth = Math.max(depth, radius + STRING_RADIUS - radial);
+      }
+      if (depth <= 0) continue;
+      const distance = along * length;
+      wrap = Math.max(wrap, Math.atan2(depth, distance) + Math.atan2(depth, length - distance));
+    }
+    wrap -= STRING_DRAPE_ANGLE;
+    if (wrap <= 0) return;
+    if (!this.spatial) direction.z = 0;
+    direction.normalize();
+    const anchorVelocity = this.scratch.copy(this.ken.raw.velocityAtPoint(
+      this.stringPoint.copy(anchor).multiplyScalar(PHYSICS_UNITS_PER_METER)))
+      .divideScalar(PHYSICS_UNITS_PER_METER);
+    const tangent = this.velocity.copy(this.ball.linvel()).sub(anchorVelocity);
+    tangent.addScaledVector(direction, -tangent.dot(direction));
+    const speed = tangent.length();
+    if (speed === 0) return;
+    const gravity = this.world.gravity.y / PHYSICS_UNITS_PER_METER;
+    const tension = Math.max(0, this.ball.mass() * (speed * speed / length + gravity * direction.y));
+    const impulse = Math.min(tension * -Math.expm1(-STRING_KEN_FRICTION * wrap) * dt, this.ball.mass() * speed);
+    this.ball.applyImpulse(tangent.multiplyScalar(-impulse / speed), true);
   }
 
   sample(alpha: number) {

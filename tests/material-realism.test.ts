@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
-import { BALL_RADIUS, FLOOR_Y, KEN_ANCHOR, ROPE_LENGTH, createPhysics } from '../src/physics';
+import { BALL_RADIUS, FLOOR_Y, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics } from '../src/physics';
+import { GripMotion } from '../src/grip-motion';
 import { cupFeature, cupSupported } from '../src/cup-contact';
 import { TAMA_MASS, KEN_TAMA_RESTITUTION, FLOOR_RESTITUTION } from '../src/materials';
 
@@ -125,5 +126,34 @@ test('free plane spin loses no more than 2.5 percent per second', async () => {
     }
     const decay = 1 - physics.ball.angvel().z / 30;
     assert.ok(decay > 0 && decay <= 0.025, `Spin lost ${decay * 100}% in one second.`);
+  } finally { physics.dispose(); }
+});
+
+test('a ball whirled around the ken stops looping soon after the hand stops', async () => {
+  const physics = await createPhysics(0.45 + 0.9144);
+  try {
+    physics.setSpatialMode(false);
+    const grip = new GripMotion();
+    grip.reset(physics.target.clone(), 0);
+    const centre = physics.target.clone();
+    for (let tick = 0; tick < 480; tick++) {
+      const angle = 5 * Math.PI * tick * STEP;
+      grip.target.set(centre.x + 0.15 * Math.cos(angle), centre.y + 0.15 * Math.sin(angle), 0);
+      grip.advance(STEP);
+      physics.target.copy(grip.position);
+      physics.step();
+    }
+    assert.ok(new Vector3().copy(physics.ball.linvel()).length() > 8, 'The hand must first whirl the ball fast.');
+    grip.target.copy(grip.position);
+    let lastOverTop = 0;
+    for (let tick = 0; tick < 1200; tick++) {
+      grip.advance(STEP);
+      physics.target.copy(grip.position);
+      physics.step();
+      const anchor = KEN_ANCHOR.clone().applyQuaternion(physics.ken.rotation()).add(physics.ken.translation());
+      if (physics.ball.translation().y - anchor.y > 0.2) lastOverTop = tick * STEP;
+    }
+    // The string drags across the cups each turn instead of passing through them.
+    assert.ok(lastOverTop < 5, `The ball still looped over the top ${lastOverTop} s after the hand stopped.`);
   } finally { physics.dispose(); }
 });

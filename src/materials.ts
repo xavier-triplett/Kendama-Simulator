@@ -7,3 +7,4 @@ export const TAMA_ANGULAR_DAMPING = 0.02;
 export const KEN_TAMA_RESTITUTION = 0.05;
 export const FLOOR_RESTITUTION = 0.35;
 export const SPIKE_FRICTION = 0.6;
+export const STRING_KEN_FRICTION = 0.4;
