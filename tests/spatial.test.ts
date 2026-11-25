@@ -30,9 +30,10 @@ test('a ball reset hangs motionless below a translated and rotated 3D grip', asy
     const rotation = new Quaternion().copy(physics.ken.rotation());
     physics.resetBall();
     const ball = new Vector3().copy(physics.ball.translation());
-    const a = KEN_ANCHOR.clone().applyQuaternion(rotation).add(ken);
+    const a = physics.stringLeavesKen();
     const b = BALL_ANCHOR.clone().applyQuaternion(physics.ball.rotation()).add(ball);
-    assert.ok(b.distanceTo(a.clone().add(new Vector3(0, -ROPE_LENGTH, 0))) < 1e-7);
+    assert.ok(Math.hypot(b.x - a.x, b.z - a.z) < 1e-6 && b.y < a.y, 'The ball must hang straight below where its string leaves the ken.');
+    assert.ok(Math.abs(physics.stringLength() - ROPE_LENGTH) < 1e-6);
     assert.equal(new Vector3().copy(physics.ball.linvel()).length(), 0);
     assert.equal(new Vector3().copy(physics.ball.angvel()).length(), 0);
     for (let tick = 0; tick < 240; tick++) {

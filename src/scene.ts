@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { loadAuthenticModel } from './authentic-model';
 import { KEN_ANCHOR, BALL_ANCHOR, ROPE_LENGTH, BALL_RADIUS, FLOOR_SIZE, FLOOR_Y } from './physics';
-import { RopeVisual } from './rope-visual';
+import { RopeVisual, type KenContact } from './rope-visual';
 
 type Position = { x: number; y: number; z: number };
 type Rotation = Position & { w: number };
 const ROPE_SEGMENTS = 24;
+// A slack string hangs in curves, so each link of its chain is drawn as several
+// rings of a smooth curve through the chain's points.
+const ROPE_RINGS_PER_LINK = 4;
+const ROPE_RINGS = ROPE_SEGMENTS * ROPE_RINGS_PER_LINK + 1;
 const ROPE_SIDES = 5;
 
 /** Rendering owns no gameplay state: all transforms come from the physics world. */
@@ -33,8 +37,10 @@ export class KendamaScene {
   private readonly raycaster = new THREE.Raycaster();
   private readonly inputPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   private readonly ropeGeometry = new THREE.BufferGeometry();
-  private readonly ropePositions = new Float32Array((ROPE_SEGMENTS + 1) * ROPE_SIDES * 3);
+  private readonly ropePositions = new Float32Array(ROPE_RINGS * ROPE_SIDES * 3);
   private readonly rope = new RopeVisual(ROPE_LENGTH);
+  private readonly ropeCurve = new THREE.CatmullRomCurve3(this.rope.points, false, 'centripetal');
+  private readonly ropeCourse = Array.from({ length: ROPE_RINGS }, () => new THREE.Vector3());
   private readonly ballMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xc42d28, roughness: 0.32, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.26,
   });
@@ -44,6 +50,9 @@ export class KendamaScene {
   private readonly normal = new THREE.Vector3();
   private readonly binormal = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 0, 1);
+  private readonly kenInverse = new THREE.Quaternion();
+  // Set once the physics can say where the ken's wood is; the string is drawn straight until then.
+  private kenContact: KenContact | undefined;
   contextLost = false;
   onResize: () => void = () => undefined;
   private resolutionQuery: MediaQueryList | null = null;
@@ -164,7 +173,7 @@ export class KendamaScene {
 
   private buildRope(): void {
     const indices: number[] = [];
-    for (let i = 0; i < ROPE_SEGMENTS; i++) {
+    for (let i = 0; i < ROPE_RINGS - 1; i++) {
       for (let j = 0; j < ROPE_SIDES; j++) {
         const a = i * ROPE_SIDES + j;
         const b = i * ROPE_SIDES + (j + 1) % ROPE_SIDES;
@@ -187,12 +196,38 @@ export class KendamaScene {
 
   setBallColor(color: string | number): void { this.ballMaterial.color.set(color); }
 
+  /** Keep the drawn string off the ken. `clearWood` moves a point, given in the ken's frame, out of its wood. */
+  setStringObstacle(clearWood: (point: THREE.Vector3) => void): void {
+    this.kenContact = {
+      bends: [],
+      loaded: false,
+      clear: point => {
+        point.sub(this.ken.position).applyQuaternion(this.kenInverse);
+        clearWood(point);
+        point.applyQuaternion(this.ken.quaternion).add(this.ken.position);
+      },
+    };
+  }
+
   private updateRope(deltaSeconds: number): void {
     this.anchorKen.copy(KEN_ANCHOR).applyQuaternion(this.ken.quaternion).add(this.ken.position);
     this.anchorBall.copy(BALL_ANCHOR).applyQuaternion(this.ball.quaternion).add(this.ball.position);
-    const ropePoints = this.rope.update(this.anchorKen, this.anchorBall, deltaSeconds, this.ball.position, BALL_RADIUS);
-    for (let i = 0; i <= ROPE_SEGMENTS; i++) {
-      this.tangent.subVectors(ropePoints[Math.min(i + 1, ROPE_SEGMENTS)], ropePoints[Math.max(i - 1, 0)]).normalize();
+    this.kenInverse.copy(this.ken.quaternion).invert();
+    const chain = this.rope.update(this.anchorKen, this.anchorBall, deltaSeconds, this.ball.position, BALL_RADIUS,
+      this.kenContact);
+    const ropePoints = this.ropeCourse;
+    for (let ring = 0; ring < ROPE_RINGS; ring++) {
+      // A string at full stretch turns sharply where it bends over wood, so it
+      // is drawn link by link. A slack one is drawn as a curve through the chain.
+      if (this.rope.atFullStretch) {
+        const link = Math.min(ROPE_SEGMENTS - 1, Math.floor(ring / ROPE_RINGS_PER_LINK));
+        ropePoints[ring].lerpVectors(chain[link], chain[link + 1], ring / ROPE_RINGS_PER_LINK - link);
+      } else {
+        this.ropeCurve.getPoint(ring / (ROPE_RINGS - 1), ropePoints[ring]);
+      }
+    }
+    for (let i = 0; i < ROPE_RINGS; i++) {
+      this.tangent.subVectors(ropePoints[Math.min(i + 1, ROPE_RINGS - 1)], ropePoints[Math.max(i - 1, 0)]).normalize();
       this.normal.crossVectors(this.tangent, this.up).normalize();
       if (this.normal.lengthSq() < 0.01) this.normal.set(1, 0, 0);
       this.binormal.crossVectors(this.tangent, this.normal).normalize();
@@ -302,8 +337,13 @@ export class KendamaScene {
     return this.raycaster.ray.intersectPlane(this.inputPlane, result) ?? result;
   }
 
-  render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation, deltaSeconds = 1 / 60): void {
+  render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation, deltaSeconds = 1 / 60,
+    stringBends: readonly THREE.Vector3[] = [], stringLoaded = false): void {
     if (this.contextLost) return;
+    if (this.kenContact) {
+      this.kenContact.bends = stringBends;
+      this.kenContact.loaded = stringLoaded;
+    }
     this.ken.position.copy(kenPosition);
     this.ken.quaternion.copy(kenRotation);
     this.ball.position.copy(ballPosition);

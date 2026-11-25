@@ -12,7 +12,9 @@ for (const degrees of [20, 45]) {
     const physics = await createPhysics(1.3644);
     try {
       physics.setSpatialMode(false);
-      const anchor = KEN_ANCHOR.clone().add(physics.ken.translation());
+      // Base cup up: the string hangs clear of the wood, so only cord and air losses act.
+      physics.reset(Math.PI);
+      const anchor = KEN_ANCHOR.clone().applyQuaternion(physics.ken.rotation()).add(physics.ken.translation());
       const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), degrees * Math.PI / 180);
       const arm = new Vector3().copy(physics.ball.translation()).sub(anchor);
       physics.ball.setTranslation(arm.applyQuaternion(rotation).add(anchor), true);
@@ -129,31 +131,38 @@ test('free plane spin loses no more than 2.5 percent per second', async () => {
   } finally { physics.dispose(); }
 });
 
-test('a ball whirled around the ken stops looping soon after the hand stops', async () => {
+test('a ball whirled around the ken runs down once the hand stops', async () => {
   const physics = await createPhysics(0.45 + 0.9144);
   try {
     physics.setSpatialMode(false);
     const grip = new GripMotion();
     grip.reset(physics.target.clone(), 0);
     const centre = physics.target.clone();
+    // The string bends round the ken each turn, so the ball's speed surges and sags.
+    let fastest = 0, loops = 0, above = false;
     for (let tick = 0; tick < 480; tick++) {
       const angle = 5 * Math.PI * tick * STEP;
       grip.target.set(centre.x + 0.15 * Math.cos(angle), centre.y + 0.15 * Math.sin(angle), 0);
       grip.advance(STEP);
       physics.target.copy(grip.position);
       physics.step();
+      fastest = Math.max(fastest, new Vector3().copy(physics.ball.linvel()).length());
+      const overTop = physics.ball.translation().y - physics.stringLeavesKen().y > 0.2;
+      if (overTop && !above) loops++;
+      above = overTop;
     }
-    assert.ok(new Vector3().copy(physics.ball.linvel()).length() > 8, 'The hand must first whirl the ball fast.');
+    assert.ok(fastest > 8 && loops >= 5, 'The hand must first whirl the ball fast.');
     grip.target.copy(grip.position);
     let lastOverTop = 0;
-    for (let tick = 0; tick < 1200; tick++) {
+    for (let tick = 0; tick < 2400; tick++) {
       grip.advance(STEP);
       physics.target.copy(grip.position);
       physics.step();
       const anchor = KEN_ANCHOR.clone().applyQuaternion(physics.ken.rotation()).add(physics.ken.translation());
       if (physics.ball.translation().y - anchor.y > 0.2) lastOverTop = tick * STEP;
     }
-    // The string drags across the cups each turn instead of passing through them.
-    assert.ok(lastOverTop < 5, `The ball still looped over the top ${lastOverTop} s after the hand stopped.`);
+    // Nothing feeds the ball now. The air and the string's own give take a
+    // little from every loop until it can no longer carry itself over the top.
+    assert.ok(lastOverTop < 16, `The ball still looped over the top ${lastOverTop} s after the hand stopped.`);
   } finally { physics.dispose(); }
 });

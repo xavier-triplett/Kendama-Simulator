@@ -7,4 +7,8 @@ export const TAMA_ANGULAR_DAMPING = 0.02;
 export const KEN_TAMA_RESTITUTION = 0.05;
 export const FLOOR_RESTITUTION = 0.35;
 export const SPIKE_FRICTION = 0.6;
-export const STRING_KEN_FRICTION = 0.4;
+// Resistance to the string moving sideways across the wood, the only way its
+// bends travel. A round cord rolls that way rather than sliding, so the wood
+// takes next to nothing from it. Held bends that let go at a stroke would cost
+// far more than any real rubbing, so the string is taken to roll freely.
+export const STRING_KEN_FRICTION = 0;

@@ -8,6 +8,8 @@ const vector = (value: { x: number; y: number; z: number }) => new Vector3().cop
 async function isolatedTether(speed: number) {
   const physics = await createPhysics();
   physics.setSpatialMode(true);
+  // Base cup up: the string runs clear of the wood, straight from its hole.
+  physics.reset(Math.PI);
   physics.target.y = 1;
   physics.ken.setTranslation(physics.target, true);
   physics.ken.setNextKinematicTranslation(physics.target);
@@ -21,7 +23,7 @@ async function isolatedTether(speed: number) {
   const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -Math.PI / 2);
   const attachment = BALL_ANCHOR.clone().applyQuaternion(rotation);
   physics.ball.setRotation(rotation, true);
-  physics.ball.setTranslation(KEN_ANCHOR.clone().add(physics.target)
+  physics.ball.setTranslation(KEN_ANCHOR.clone().applyQuaternion(physics.ken.rotation()).add(physics.target)
     .add(new Vector3(0, -ROPE_LENGTH, 0)).sub(attachment), true);
   physics.ball.setLinvel({ x: 0, y: -speed, z: 0 }, true);
   return { physics, attachment };

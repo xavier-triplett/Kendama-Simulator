@@ -12,9 +12,21 @@ const DAMPING = 3;
 // least this many links apart, limiting any single bend to about 105 degrees.
 const MIN_FOLD = 1.2;
 
+/** The ken as the drawn string meets it. */
+export type KenContact = {
+  /** Where the physical string bends over the ken's wood, from its hole toward the tama. */
+  bends: readonly Vector3[];
+  /** The physical string is at full stretch along that course. */
+  loaded: boolean;
+  /** Moves a point out of the ken's wood. */
+  clear(point: Vector3): void;
+};
+
 /** A light, inertial string for drawing only; it never applies forces to the bodies. */
 export class RopeVisual {
   readonly points = Array.from({ length: SEGMENTS + 1 }, () => new Vector3());
+  /** The points lie along the one course a string at full stretch has, with its sharp turns over wood. */
+  atFullStretch = false;
   private readonly nodes = this.points.map(() => new Vector3());
   private readonly old = this.points.map(() => new Vector3());
   private readonly previous = this.points.map(() => new Vector3());
@@ -29,6 +41,7 @@ export class RopeVisual {
   private readonly toAnchor = new Vector3();
   private readonly across = new Vector3();
   private readonly tangentPoint = new Vector3();
+  private ken: KenContact | undefined;
   private ballRadius = 0;
   private accumulator = 0;
   private ready = false;
@@ -37,7 +50,9 @@ export class RopeVisual {
 
   reset(): void { this.ready = false; this.accumulator = 0; }
 
-  update(a: Vector3, b: Vector3, elapsed: number, ballCenter?: Vector3, ballRadius = 0): readonly Vector3[] {
+  update(a: Vector3, b: Vector3, elapsed: number, ballCenter?: Vector3, ballRadius = 0,
+    ken?: KenContact): readonly Vector3[] {
+    this.ken = ken;
     this.ballRadius = ballCenter ? ballRadius : 0;
     if (ballCenter) this.ballCenter.copy(ballCenter);
     if (!this.ready) {
@@ -79,10 +94,16 @@ export class RopeVisual {
     return this.points;
   }
 
-  /** Inextensible links, tethers to both ends, a minimum fold, the ball and the floor. */
+  /** A string at full stretch has one course: the physical one, or the shortest past the ball. */
+  private taut(a: Vector3, b: Vector3): boolean {
+    if (this.ken?.loaded) return true;
+    return this.wrap(a, b) >= this.length - 1e-7;
+  }
+
+  /** Inextensible links, tethers to both ends, a minimum fold, the ball, the ken and the floor. */
   private solve(points: Vector3[], a: Vector3, b: Vector3): void {
     points[0].copy(a); points[SEGMENTS].copy(b);
-    if (this.wrap(a, b) >= this.length - 1e-7) {
+    if (this.taut(a, b)) {
       this.wrap(a, b, points);
       return;
     }
@@ -99,6 +120,7 @@ export class RopeVisual {
         this.tether(points[i], a, i * spacing);
         this.tether(points[i], b, (SEGMENTS - i) * spacing);
         this.excludeBall(points[i]);
+        this.ken?.clear(points[i]);
         points[i].y = Math.max(FLOOR, points[i].y);
       }
     }
@@ -121,14 +143,18 @@ export class RopeVisual {
     if (distance > reach) point.sub(anchor).multiplyScalar(reach / distance).add(anchor);
   }
 
-  /** Exact endpoints, taut straightening, ball exclusion and a hard length bound for display. */
+  /** Exact endpoints, taut straightening, ball and ken exclusion and a hard length bound for display. */
   private finish(points: Vector3[], a: Vector3, b: Vector3): void {
     points[0].copy(a); points[SEGMENTS].copy(b);
-    if (this.wrap(a, b) >= this.length - 1e-7) {
+    this.atFullStretch = this.taut(a, b);
+    if (this.atFullStretch) {
       this.wrap(a, b, points);
       return;
     }
-    for (let i = 1; i < SEGMENTS; i++) this.excludeBall(points[i]);
+    for (let i = 1; i < SEGMENTS; i++) {
+      this.excludeBall(points[i]);
+      this.ken?.clear(points[i]);
+    }
     // Finite constraint iterations can leave tiny excess length, especially near tautness.
     // Contract deviations from the endpoint line instead of allowing visible stretching.
     const pathLength = (scale: number): number => {
@@ -137,7 +163,10 @@ export class RopeVisual {
         const t = i / SEGMENTS, p = points[i];
         const px = a.x + (b.x - a.x) * t, py = a.y + (b.y - a.y) * t, pz = a.z + (b.z - a.z) * t;
         this.candidate.set(px + (p.x - px) * scale, py + (p.y - py) * scale, pz + (p.z - pz) * scale);
-        if (i < SEGMENTS) this.excludeBall(this.candidate);
+        if (i < SEGMENTS) {
+          this.excludeBall(this.candidate);
+          this.ken?.clear(this.candidate);
+        }
         const { x: nx, y: ny, z: nz } = this.candidate;
         total += Math.hypot(nx - x, ny - y, nz - z); x = nx; y = ny; z = nz;
       }
@@ -159,43 +188,77 @@ export class RopeVisual {
       point.set(a.x + (b.x - a.x) * t + (point.x - a.x - (b.x - a.x) * t) * low,
         a.y + (b.y - a.y) * t + (point.y - a.y - (b.y - a.y) * t) * low,
         a.z + (b.z - a.z) * t + (point.z - a.z - (b.z - a.z) * t) * low);
-      if (i > 0 && i < SEGMENTS) this.excludeBall(point);
+      if (i > 0 && i < SEGMENTS) {
+        this.excludeBall(point);
+        this.ken?.clear(point);
+      }
     });
   }
 
-  /** The shortest cord path from the ken to the attachment: straight, then around the
-   * tama's surface when the attachment faces away, as a real string wraps a turned ball.
-   * Returns its length, and lays the nodes along it when points are given. */
+  /** The cord's course at full stretch: from the hole over each bend on the ken, straight
+   * to the tama, then around its surface when the attachment faces away, as a real string
+   * wraps a turned ball. Returns its length, and lays the nodes along it when points are given. */
   private wrap(a: Vector3, b: Vector3, points?: Vector3[]): number {
+    // Only a loaded string is known to lie on the ken's wood.
+    const bends = this.ken?.loaded ? this.ken.bends : [];
+    const from = bends.length > 0 ? bends[bends.length - 1] : a;
+    let lead = 0;
+    for (let i = 0; i < bends.length; i++) lead += bends[i].distanceTo(i > 0 ? bends[i - 1] : a);
+    // Where the string meets the ball: its attachment, or the point it first touches.
+    let meets = b;
+    let arc = 0;
+    let tangentAngle = 0;
     const radius = this.ballRadius;
-    const toKen = this.toKen.subVectors(a, this.ballCenter);
+    const toKen = this.toKen.subVectors(from, this.ballCenter);
     const kenDistance = toKen.length();
     const toAnchor = this.toAnchor.subVectors(b, this.ballCenter);
-    if (radius <= 0 || kenDistance <= radius || toAnchor.lengthSq() < 1e-12) {
-      points?.forEach((point, i) => point.lerpVectors(a, b, i / SEGMENTS));
-      return a.distanceTo(b);
-    }
-    toKen.divideScalar(kenDistance);
-    toAnchor.normalize();
-    const tangentAngle = Math.acos(radius / kenDistance);
-    const anchorAngle = toKen.angleTo(toAnchor);
-    if (anchorAngle <= tangentAngle) {
-      points?.forEach((point, i) => point.lerpVectors(a, b, i / SEGMENTS));
-      return a.distanceTo(b);
-    }
-    const across = this.across.copy(toAnchor).addScaledVector(toKen, -toAnchor.dot(toKen));
-    if (across.lengthSq() < 1e-12) across.set(-toKen.y, toKen.x, 0);
-    across.normalize();
+    const across = this.across;
     const surface = (angle: number, target: Vector3) => target.copy(toKen).multiplyScalar(Math.cos(angle))
       .addScaledVector(across, Math.sin(angle)).multiplyScalar(radius).add(this.ballCenter);
-    const tangent = surface(tangentAngle, this.tangentPoint);
-    const straight = a.distanceTo(tangent);
-    const total = straight + radius * (anchorAngle - tangentAngle);
+    if (radius > 0 && kenDistance > radius && toAnchor.lengthSq() >= 1e-12) {
+      toKen.divideScalar(kenDistance);
+      toAnchor.normalize();
+      tangentAngle = Math.acos(radius / kenDistance);
+      const anchorAngle = toKen.angleTo(toAnchor);
+      if (anchorAngle > tangentAngle) {
+        across.copy(toAnchor).addScaledVector(toKen, -toAnchor.dot(toKen));
+        if (across.lengthSq() < 1e-12) across.set(-toKen.y, toKen.x, 0);
+        across.normalize();
+        meets = surface(tangentAngle, this.tangentPoint);
+        arc = radius * (anchorAngle - tangentAngle);
+      }
+    }
+    const straight = from.distanceTo(meets);
+    const total = lead + straight + arc;
     if (!points) return total;
     for (let i = 1; i < SEGMENTS; i++) {
-      const along = total * i / SEGMENTS;
-      if (along <= straight) points[i].lerpVectors(a, tangent, along / straight);
-      else surface(tangentAngle + (along - straight) / radius, points[i]);
+      let along = total * i / SEGMENTS;
+      if (along > lead + straight) {
+        surface(tangentAngle + (along - lead - straight) / radius, points[i]);
+        continue;
+      }
+      // Walk the stretches from the hole until the one this node falls on.
+      let start = a;
+      let end = meets;
+      for (const bend of bends) {
+        const stretch = start.distanceTo(bend);
+        if (along <= stretch) {
+          end = bend;
+          break;
+        }
+        along -= stretch;
+        start = bend;
+      }
+      points[i].lerpVectors(start, end, Math.min(1, along / Math.max(start.distanceTo(end), 1e-12)));
+    }
+    // Move the nearest node onto each bend, so the drawn string turns where the real one does.
+    let passed = 0;
+    let previous = a;
+    for (const bend of bends) {
+      passed += previous.distanceTo(bend);
+      previous = bend;
+      const nearest = Math.max(1, Math.min(SEGMENTS - 1, Math.round(passed / total * SEGMENTS)));
+      points[nearest].copy(bend);
     }
     points[0].copy(a); points[SEGMENTS].copy(b);
     return total;

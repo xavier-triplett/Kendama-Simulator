@@ -39,15 +39,16 @@ async function fixture(options: { physicsError?: boolean; sceneError?: boolean; 
     setSpatialMode(value: boolean) { this.spatial = value; },
     reset(angle = 0) { resets++; this.target.copy(start); this.targetAngle = angle; },
     step() { steps++; now += tickCost; }, dispose() {}, ropeDistance: () => 0.4,
-    touchingKen: () => false,
+    touchingKen: () => false, stringPath: { clear() {} },
     ken: { translation: () => start },
     ball: { translation: () => new Vector3(0, start.y - 0.4, 0), linvel: () => new Vector3() },
-    sample: () => ({ kenPosition: start, kenRotation: new Quaternion(), ballPosition: start, ballRotation: new Quaternion() }),
+    sample: () => ({ kenPosition: start, kenRotation: new Quaternion(), ballPosition: start, ballRotation: new Quaternion(),
+      stringBends: [], stringLoaded: true }),
   };
   const canvas = new Element();
   const scene = { contextLost: false, renderer: { domElement: canvas }, onResize: () => {},
     resize() { this.onResize(); }, resetRope() {}, pointerToWorld: () => new Vector3(),
-    render() { renders++; }, setBallColor() {}, dispose() {},
+    render() { renders++; }, setBallColor() {}, setStringObstacle() {}, dispose() {},
   };
   const input = { enabled: true, sync() {}, stop() {},
     setEnabled(value: boolean) { this.enabled = value; }, step() {}, orientTo() {}, resize() { resizedInput++; },

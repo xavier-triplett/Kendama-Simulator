@@ -88,7 +88,7 @@ function holdInverted(physics: KendamaPhysics, context: string) {
     assertShallowContact(physics, `${context}, hold ${tick}`);
     const separation = new Vector3().copy(physics.ball.translation()).distanceTo(physics.ken.translation());
     if (tick < 120 && !hasKenContact(physics) && separation > 0.12) releasedWithinOneSecond = true;
-    stringBecameTaut ||= physics.ropeDistance() > ROPE_LENGTH - 0.001;
+    stringBecameTaut ||= physics.stringLength() > ROPE_LENGTH - 0.001;
   }
   assert.ok(releasedWithinOneSecond, `${context}: the unsupported ball must fall away within one second.`);
   assert.ok(stringBecameTaut, `${context}: the falling ball must eventually reach the string's length limit.`);

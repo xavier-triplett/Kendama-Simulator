@@ -21,6 +21,8 @@ for (const spatial of [false, true]) {
     const physics = await createPhysics(1.3644);
     try {
       physics.setSpatialMode(spatial);
+      // Base cup up: the string hangs clear of the wood, so only cord and air losses act.
+      physics.reset(Math.PI);
       const grip = new GripMotion();
       grip.reset(physics.target, physics.targetAngle);
       const origin = physics.target.clone();
@@ -120,11 +122,13 @@ test('free flight air resistance increases faster than speed without reversing m
 test('a small swing keeps the gravity-driven pendulum period and is not frozen when the grip stops', async () => {
   const physics = await createPhysics();
   try {
+    // Base cup up: the string hangs clear of the wood and swings about its hole.
+    physics.reset(Math.PI);
     const angle = 0.12;
     const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
       angle + Math.atan2(BALL_ANCHOR.x, BALL_ANCHOR.y));
     const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(rotation);
-    const kenAnchor = KEN_ANCHOR.clone().add(physics.target);
+    const kenAnchor = KEN_ANCHOR.clone().applyQuaternion(physics.ken.rotation()).add(physics.target);
     const depth = ballAnchor.z - kenAnchor.z;
     const lengthInPlane = Math.sqrt(ROPE_LENGTH ** 2 - depth ** 2);
     physics.ball.setRotation(rotation, true);

@@ -1,6 +1,6 @@
 import { MODEL_DIMENSIONS as DIM } from './assembly';
 import { CatchCushion } from './catch-cushion';
-import { BALL_ANCHOR, KEN_ANCHOR, STEP, type KendamaPhysics } from './physics';
+import { STEP, hangingDepth, type KendamaPhysics } from './physics';
 import { GripMotion } from './grip-motion';
 import { CupTransfer } from './cup-transfer';
 import { BaseSpikeTransfer } from './base-spike-transfer';
@@ -74,7 +74,7 @@ export class CupSequence {
       x = -DIM.saradoY; y = 0.35; roll = -Math.PI / 2;
     }
     const progress = Math.max(0, Math.min(1, (this.tick - 53) / 24));
-    const depth = this.physics.spatial ? (KEN_ANCHOR.z - BALL_ANCHOR.z) * progress : 0;
+    const depth = this.physics.spatial ? hangingDepth() * progress : 0;
     this.grip.target.set(x, y + (this.physics.resetHeight - 0.45), depth);
     this.grip.targetAngle = roll;
     const { rim, normal } = cupFeature(this.physics, 'big');

@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { BALL_ANCHOR, KEN_ANCHOR, STEP } from './physics';
+import { STEP, hangingDepth } from './physics';
 import { GripMotion } from './grip-motion';
 
 /** Desired hand targets: lift, pass around the rising ball, then hold the spike
@@ -21,7 +21,7 @@ function makeSpikeDemo(spatial: boolean): readonly (readonly [number, number, nu
       y = 0.35;
     }
     const clearance = Math.max(0, Math.min(1, (tick - 53) / 24));
-    const z = spatial ? (KEN_ANCHOR.z - BALL_ANCHOR.z) * clearance : 0;
+    const z = spatial ? hangingDepth() * clearance : 0;
     grip.target.set(x, y, z);
     grip.advance(STEP);
     return [grip.position.x, grip.position.y, grip.position.z, grip.angle];
@@ -34,8 +34,8 @@ function makeSpikeDemo(spatial: boolean): readonly (readonly [number, number, nu
 export const SPIKE_DEMO: readonly (readonly [number, number, number])[] = makeSpikeDemo(false)
   .map(([x, y, , roll]) => [x, y, roll] as const);
 
-/** Full 3D grip poses [X, Y, Z, roll]. The ordinary reset hangs slightly behind
- * the spike, so the hand follows that measured attachment depth during clearance.
+/** Full 3D grip poses [X, Y, Z, roll]. The ordinary reset hangs behind the spike,
+ * off the back of the base cup, so the hand follows that depth during clearance.
  * Precomputing the same player smoother keeps both speed and acceleration feasible.
  */
 export const SPATIAL_SPIKE_DEMO = makeSpikeDemo(true);

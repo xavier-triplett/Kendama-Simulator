@@ -7,6 +7,7 @@ import { createTamaColliders } from './tama-collider';
 import { collisionGroupsAllowContact, TamaContactModel } from './tama-contact';
 import { MetricBody, createMetricBody, createMetricCollider, PHYSICS_UNITS_PER_METER, toPhysicsVector } from './physics-units';
 import { TranslationFrame } from './translation-frame';
+import { StringPath, type RevolvedSolid } from './string-path';
 import { TAMA_MASS, TAMA_LINEAR_DAMPING, TAMA_ANGULAR_DAMPING, KEN_TAMA_RESTITUTION, FLOOR_RESTITUTION, SPIKE_FRICTION,
   STRING_KEN_FRICTION } from './materials';
 
@@ -29,12 +30,25 @@ const BALL_DRAG = 0.5 * AIR_DENSITY * BALL_DRAG_COEFFICIENT * Math.PI * BALL_RAD
 const TAUT_SWING_DAMPING = 0.02;
 const TAUT_TUMBLE_DAMPING = 4;
 const TAUT_DISTANCE_TOLERANCE = 0.0001;
-// A hanging string already drapes about 0.1 rad over the base cup rim; that
-// resting contact is part of the calibrated cord losses above.
-const STRING_DRAPE_ANGLE = 0.2;
 const STRING_RADIUS = 0.001;
-const STRING_SAMPLES = 48;
-type KenSolid = { origin: Vector3; axis: Vector3; profile: number[][]; stringMount?: boolean };
+// Within this much of its full length the string counts as loaded: it presses
+// on the wood it touches and friction holds it there. Further out it is slack.
+const STRING_LOADED_MARGIN = 0.0005;
+const STRING_RELEASE_MARGIN = 0.001;
+// A string slack by less than this is followed as closely as a loaded one.
+// Slacker than that it cannot come taut until the ball has used up the slack,
+// so it is looked at again only then.
+const STRING_LAID_SLACK = 0.01;
+// A string hanging this slack has dropped off the wood it lay on. Whatever
+// course it had is gone, and it tightens again by the shortest way round.
+const STRING_FREE_SLACK = 0.05;
+// String given back at a stroke up to this much is a bend sliding or lifting
+// in steps. More is a catch on the wood letting go, and the jerk after it is real.
+const STRING_SMOOTH_SLIP = 0.002;
+// The rope joint needs some length even when a wound string has used nearly all of it up.
+const MINIMUM_FREE_STRING = 0.001;
+// The sarado carries the string hole, so the string starts on its surface.
+type KenSolid = RevolvedSolid & { stringMount?: boolean };
 // Ken contacts are detected but left unsolved while a plane-mode ball rolls
 // off a rounded ridge; the floor keeps solving normally.
 const KEN_SOLVER_GROUPS = ((0x0001 << 16) | 0xffff) >>> 0;
@@ -45,6 +59,68 @@ export const CUP_RIM = new Vector3(...DIM.bigCupRim);
 const CUP_NORMAL = new Vector3(-1, 0, 0);
 const vec = (v: { x: number; y: number; z: number }) => new Vector3(v.x, v.y, v.z);
 const quat = (q: { x: number; y: number; z: number; w: number }) => new Quaternion(q.x, q.y, q.z, q.w);
+const meters = (profile: number[][]) => profile.map(pair => pair.map(value => value / 1000));
+
+/** A cup is turned about its normal; its measured profile runs from its back to its rim. */
+function cupSolid(rim: Vector3, normal: Vector3, sourceProfile: number[][]): KenSolid {
+  const profile = meters(sourceProfile);
+  const height = profile[profile.length - 1][0];
+  return { origin: rim.clone().addScaledVector(normal, -height), axis: normal.clone(), profile, openEnd: true };
+}
+
+// The ken's turned parts in its own frame, measured from the source meshes.
+const HANDLE: KenSolid = { origin: new Vector3(), axis: new Vector3(0, 1, 0), profile: meters(measuredProfiles.shaft) };
+const SARADO: KenSolid = { origin: new Vector3(0, DIM.saradoY, 0), axis: new Vector3(1, 0, 0),
+  profile: meters(measuredProfiles.sarado), stringMount: true };
+const BIG_CUP = cupSolid(CUP_RIM, CUP_NORMAL, cupProfiles['Big Cup'].outer);
+const SMALL_CUP = cupSolid(new Vector3(...DIM.smallCupRim), new Vector3(1, 0, 0), cupProfiles['Small Cup'].outer);
+const BOTTOM_CUP = cupSolid(new Vector3(...DIM.bottomCupRim), new Vector3(0, -1, 0), cupProfiles['Bottom Cup'].outer);
+const SPIKE: KenSolid = { origin: new Vector3(0, DIM.spikeShoulderY, 0), axis: new Vector3(0, 1, 0),
+  profile: meters(cupProfiles.Spike.outer) };
+const KEN_SOLIDS: readonly KenSolid[] = [HANDLE, SARADO, BIG_CUP, SMALL_CUP, BOTTOM_CUP, SPIKE];
+const STRING_SOLIDS = KEN_SOLIDS.filter(solid => !solid.stringMount);
+// The attachment turned straight above the ball's center, as it hangs at rest.
+const RESTING_BALL_TURN = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
+  Math.atan2(BALL_ANCHOR.x, BALL_ANCHOR.y));
+const RESTING_BALL_ANCHOR = BALL_ANCHOR.clone().applyQuaternion(RESTING_BALL_TURN);
+
+/**
+ * Where a ball hangs at rest: straight below the last wood its string touches.
+ * That place depends in turn on where the ball hangs, so a few passes settle
+ * both. Leaves `path` laid for the result and returns the ball's center.
+ */
+function hangBall(path: StringPath, kenPosition: Vector3, kenRotation: Quaternion, spatial: boolean) {
+  const kenInverse = kenRotation.clone().invert();
+  const leaving = new Vector3(), center = new Vector3(), end = new Vector3(), tama = new Vector3();
+  path.release();
+  for (let pass = 0; pass < 16; pass++) {
+    leaving.copy(path.anchor).applyQuaternion(kenRotation).add(kenPosition);
+    const free = ROPE_LENGTH - path.lengthToLastBend;
+    if (spatial) center.copy(leaving).add(new Vector3(0, -free, 0)).sub(RESTING_BALL_ANCHOR);
+    else {
+      const depth = RESTING_BALL_ANCHOR.z - leaving.z;
+      center.copy(leaving).add(new Vector3(0, -Math.sqrt(free ** 2 - depth ** 2), depth)).sub(RESTING_BALL_ANCHOR);
+      center.z = 0;
+    }
+    end.copy(center).add(RESTING_BALL_ANCHOR).sub(kenPosition).applyQuaternion(kenInverse);
+    tama.copy(center).sub(kenPosition).applyQuaternion(kenInverse);
+    path.layAfresh(end, tama, BALL_RADIUS);
+  }
+  return center;
+}
+
+const hangingDepths = new Map<number, number>();
+/** Depth of the resting ball from the ken's axis in 3D, negative behind it, for a ken rolled by `roll`. */
+export function hangingDepth(roll = 0): number {
+  let depth = hangingDepths.get(roll);
+  if (depth === undefined) {
+    const path = new StringPath(STRING_SOLIDS, KEN_ANCHOR, STRING_RADIUS);
+    const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), roll);
+    depth = hangBall(path, new Vector3(), rotation, true).z;
+    hangingDepths.set(roll, depth);
+  }
+  return depth;
+}
 
 /** Public poses use meters; full 3D play and XY practice share the same physics. */
 export class KendamaPhysics {
@@ -88,11 +164,22 @@ export class KendamaPhysics {
   private readonly stringPoint = new Vector3();
   private readonly kenInverse = new Quaternion();
   private readonly ballRotation = new Quaternion();
-  private readonly kenSolids: KenSolid[] = [];
+  private readonly kenSolids = KEN_SOLIDS;
   private readonly rope: RAPIER.ImpulseJoint;
-  // Where the cord leaves the tama and how much of it hangs free; see wrapRope.
+  /** The string's course over the ken's wood, in the ken's frame. */
+  readonly stringPath: StringPath;
+  // Where the cord leaves the ken and the tama, and how much hangs free between; see wrapRope.
+  private readonly ropeKen = KEN_ANCHOR.clone();
   private readonly ropeAnchor = BALL_ANCHOR.clone();
   private ropeFree = ROPE_LENGTH;
+  private stringLoaded = false;
+  private stringLaid = false;
+  private slackBudget = 0;
+  private stringTakeUp = 0;
+  private stringLetOut = 0;
+  private readonly solvedEnd = new Vector3();
+  private readonly stringEnd = new Vector3();
+  private readonly stringTama = new Vector3();
   private readonly wrapToKen = new Vector3();
   private readonly wrapAcross = new Vector3();
   private readonly cordTurn = new Vector3();
@@ -128,8 +215,7 @@ export class KendamaPhysics {
       .enabledRotations(false, false, true));
     // Convex rings follow the turned handle instead of filling the flared shape
     // with one oversized primitive. The bottom opening remains a separate cup.
-    const handleProfile = measuredProfiles.shaft.map(pair => pair.map(value => value / 1000));
-    this.kenSolids.push({ origin: new Vector3(), axis: new Vector3(0, 1, 0), profile: handleProfile });
+    const handleProfile = HANDLE.profile;
     for (let i = 0; i < handleProfile.length - 1; i++) {
       const vertices: number[] = [];
       for (const [y, r] of [handleProfile[i], handleProfile[i + 1]]) {
@@ -139,9 +225,7 @@ export class KendamaPhysics {
         .setMass(0.024 / (handleProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION)
         .setSolverGroups(KEN_SOLVER_GROUPS), this.ken);
     }
-    const crossProfile = measuredProfiles.sarado.map(pair => pair.map(value => value / 1000));
-    this.kenSolids.push({ origin: new Vector3(0, DIM.saradoY, 0), axis: new Vector3(1, 0, 0), profile: crossProfile,
-      stringMount: true });
+    const crossProfile = SARADO.profile;
     for (let i = 0; i < crossProfile.length - 1; i++) {
       const vertices: number[] = [];
       for (const [x, r] of [crossProfile[i], crossProfile[i + 1]]) {
@@ -151,9 +235,9 @@ export class KendamaPhysics {
         .setMass(0.010 / (crossProfile.length - 1)).setFriction(0.6).setRestitution(KEN_TAMA_RESTITUTION)
         .setSolverGroups(KEN_SOLVER_GROUPS), this.ken);
     }
-    this.makeCup(CUP_RIM, CUP_NORMAL, DIM.bigCupRadius, DIM.bigCupDepth, cupProfiles['Big Cup'].outer);
-    this.makeCup(new Vector3(...DIM.smallCupRim), new Vector3(1, 0, 0), DIM.smallCupRadius, DIM.smallCupDepth, cupProfiles['Small Cup'].outer);
-    this.makeCup(new Vector3(...DIM.bottomCupRim), new Vector3(0, -1, 0), DIM.bottomCupRadius, DIM.bottomCupDepth, cupProfiles['Bottom Cup'].outer);
+    this.makeCup(BIG_CUP, CUP_RIM, DIM.bigCupRadius, DIM.bigCupDepth);
+    this.makeCup(SMALL_CUP, new Vector3(...DIM.smallCupRim), DIM.smallCupRadius, DIM.smallCupDepth);
+    this.makeCup(BOTTOM_CUP, new Vector3(...DIM.bottomCupRim), DIM.bottomCupRadius, DIM.bottomCupDepth);
     const bigRim = cupProfiles['Big Cup'].outer.at(-1)![1] / 1000;
     const smallRim = cupProfiles['Small Cup'].outer.at(-1)![1] / 1000;
     const baseRim = cupProfiles['Bottom Cup'].outer.at(-1)![1] / 1000;
@@ -161,8 +245,7 @@ export class KendamaPhysics {
       new Vector3(DIM.bigCupRim[0], DIM.saradoY + bigRim, 0), new Vector3(DIM.bigCupRim[0], DIM.saradoY - bigRim, 0),
       new Vector3(DIM.smallCupRim[0], DIM.saradoY + smallRim, 0), new Vector3(DIM.smallCupRim[0], DIM.saradoY - smallRim, 0),
       new Vector3(baseRim, DIM.bottomCupRim[1], 0), new Vector3(-baseRim, DIM.bottomCupRim[1], 0));
-    this.kenSolids.push({ origin: new Vector3(0, DIM.spikeShoulderY, 0), axis: new Vector3(0, 1, 0),
-      profile: cupProfiles.Spike.outer.map(pair => pair.map(value => value / 1000)) });
+    this.stringPath = new StringPath(STRING_SOLIDS, KEN_ANCHOR, STRING_RADIUS);
     const spikeVertices: number[] = [];
     for (const [heightMm, radiusMm] of cupProfiles.Spike.outer) {
       for (let i = 0; i < 24; i++) {
@@ -203,13 +286,11 @@ export class KendamaPhysics {
     this.reset();
   }
 
-  private makeCup(rim: Vector3, normal: Vector3, radius: number, depth: number,
-    sourceProfile: number[][]) {
-    const rotation = new Quaternion().setFromUnitVectors(UP, normal);
-    const profile = sourceProfile.map(pair => pair.map(value => value / 1000));
+  private makeCup(cup: KenSolid, rim: Vector3, radius: number, depth: number) {
+    const rotation = new Quaternion().setFromUnitVectors(UP, cup.axis);
+    const profile = cup.profile;
     const height = profile[profile.length - 1][0];
     const floor = height - depth;
-    this.kenSolids.push({ origin: rim.clone().addScaledVector(normal, -height), axis: normal.clone(), profile });
     const sphereRadius = (radius * radius + depth * depth) / (2 * depth);
     const sphereCenter = height + sphereRadius - depth;
     const stations = [...new Set([...profile.map(p => p[0]).filter(z => z < floor), floor, height,
@@ -312,26 +393,25 @@ export class KendamaPhysics {
     this.perchTime = 0;
     this.rollingOff = false;
     for (const collider of this.ballColliders) collider.setSolverGroups(BALL_SOLVER_GROUPS);
-    this.setRope(BALL_ANCHOR, ROPE_LENGTH);
     // Align the string attachment above the ball's center so gravity creates no
     // pendulum swing or initial torque. Keep the string at its maximum length.
-    const ballRotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1),
-      Math.atan2(BALL_ANCHOR.x, BALL_ANCHOR.y));
-    const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(ballRotation);
-    const kenAnchor = KEN_ANCHOR.clone().applyQuaternion(quat(this.ken.rotation()))
-      .add(vec(this.ken.translation()));
-    const anchorDepth = ballAnchor.z - kenAnchor.z;
-    const initial = kenAnchor.clone()
-      .add(new Vector3(0, -Math.sqrt(ROPE_LENGTH ** 2 - anchorDepth ** 2), anchorDepth))
-      .sub(ballAnchor);
-    if (this.spatial) {
-      initial.copy(kenAnchor).add(new Vector3(0, -ROPE_LENGTH, 0)).sub(ballAnchor);
-    } else initial.z = 0;
+    const ballRotation = RESTING_BALL_TURN.clone();
+    const path = this.stringPath;
+    const initial = hangBall(path, vec(this.ken.translation()), quat(this.ken.rotation()), this.spatial);
+    this.setRope(path.anchor, BALL_ANCHOR, ROPE_LENGTH - path.lengthToLastBend);
+    this.stringLoaded = true;
+    this.stringLaid = true;
+    this.slackBudget = 0;
+    this.stringTakeUp = 0;
+    this.stringLetOut = 0;
+    this.solvedEnd.setScalar(Infinity);
     // A low grip rests the hole's flat lip on the floor. Its missing lower
     // spherical cap cannot support the ball at the old sphere-radius height.
     if (initial.y < FLOOR_Y - DIM.ballHoleLipY) {
       initial.y = FLOOR_Y - DIM.ballHoleLipY;
       ballRotation.identity();
+      this.stringLoaded = false;
+      this.stringLaid = false;
     }
     this.ball.setTranslation(initial, true);
     this.ball.setRotation(ballRotation, true);
@@ -382,15 +462,15 @@ export class KendamaPhysics {
       : 0;
 
     const ballArm = this.ballArm.copy(this.ropeAnchor).applyQuaternion(this.previousBallRotation);
-    const kenAnchor = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(this.previousKenRotation).add(this.previousKen);
-    const nextKenAnchor = this.nextKenAnchor.copy(KEN_ANCHOR).applyQuaternion(rotation).add(this.target);
+    const kenAnchor = this.kenAnchor.copy(this.ropeKen).applyQuaternion(this.previousKenRotation).add(this.previousKen);
+    const nextKenAnchor = this.nextKenAnchor.copy(this.ropeKen).applyQuaternion(rotation).add(this.target);
     const attachmentSpeed = this.scratch.copy(spin).cross(ballArm).length();
     const spinSpeed = spin.length();
     const attachmentArc = spinSpeed === 0 ? 0
       : 2 * attachmentSpeed / spinSpeed * Math.sin(Math.min(Math.PI, spinSpeed * STEP) / 2);
     const anchorDistance = this.scratch.copy(ballArm).add(this.previousBall).distanceTo(kenAnchor);
     const possibleStretch = ballDisplacement.length() + attachmentArc
-      + kenDisplacement.length() + KEN_ANCHOR.length() * kenTurn + gravityTravel;
+      + kenDisplacement.length() + this.ropeKen.length() * kenTurn + gravityTravel;
     // Refine relative attachment motion when tension is possible. Shared
     // translation and spin around the attachment itself do not stretch a string.
     // Guaranteed slack flight has no joint response requiring extra intervals.
@@ -408,6 +488,9 @@ export class KendamaPhysics {
     // velocity from that motion, while impacts and string tension affect only
     // the dynamic ball. An untouched target cannot drift under the ball's load.
     const rotation = this.targetRotation();
+    // Bodies may have been placed by hand since the last tick; the intervals
+    // chosen below depend on where the string leaves the ken.
+    this.wrapRope();
     this.lastSubsteps = this.requiredSubsteps(rotation);
     const dt = STEP / this.lastSubsteps;
     this.world.timestep = dt;
@@ -429,9 +512,10 @@ export class KendamaPhysics {
       });
       this.limitRope();
       this.dampTautSwing(dt);
-      this.rubStringOnKen(dt);
     }
     this.world.timestep = STEP;
+    // Leave the string's course matching the poses this tick ends on.
+    this.wrapRope();
     this.rollOffRidges();
   }
 
@@ -528,14 +612,20 @@ export class KendamaPhysics {
   }
 
   private wrapRope() {
-    // A cord cannot pass through the tama. When its attachment turns away from
-    // the ken the cord wraps the surface and pulls from where it leaves the ball:
-    // the free length shortens by the wrapped arc and tension gains a full
-    // radius of leverage, rolling the ball back as a real string does.
+    // A cord cannot pass through the tama or the ken. Where it meets either it
+    // lies on the surface, and only the stretch between the last wood it
+    // touches and the ball swings free. The rope joint spans that stretch.
+    const kenRotation = this.bodyRotation.copy(this.ken.rotation());
+    const kenPosition = this.nextKenAnchor.copy(this.ken.translation());
+    const ballPosition = this.perchCenter.copy(this.ball.translation());
+    const ballRotation = this.ballRotation.copy(this.ball.rotation());
+    // Tama side: when the attachment turns away from the ken the cord wraps the
+    // ball and pulls from where it leaves the surface. The free length shortens
+    // by the wrapped arc and tension gains a full radius of leverage, rolling
+    // the ball back as a real string does.
     const radius = BALL_ANCHOR.length();
-    const toKen = this.wrapToKen.copy(KEN_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
-      .add(this.scratch.copy(this.ken.translation())).sub(this.scratch.copy(this.ball.translation()))
-      .applyQuaternion(this.ballInverse.copy(this.ball.rotation()).invert());
+    const toKen = this.wrapToKen.copy(this.stringPath.anchor).applyQuaternion(kenRotation).add(kenPosition)
+      .sub(ballPosition).applyQuaternion(this.ballInverse.copy(ballRotation).invert());
     const kenDistance = toKen.length();
     let free = ROPE_LENGTH;
     this.stringPoint.copy(BALL_ANCHOR);
@@ -553,13 +643,77 @@ export class KendamaPhysics {
         free = ROPE_LENGTH - radius * (attachmentAngle - tangentAngle);
       }
     }
-    if (free === this.ropeFree && this.stringPoint.distanceToSquared(this.ropeAnchor) < 1e-14) return;
-    this.setRope(this.stringPoint, free);
+    // Ken side: bend the string around any wood between its hole and the ball.
+    this.kenInverse.copy(kenRotation).invert();
+    const end = this.stringEnd.copy(this.stringPoint).applyQuaternion(ballRotation).add(ballPosition)
+      .sub(kenPosition).applyQuaternion(this.kenInverse);
+    const tama = this.stringTama.copy(ballPosition).sub(kenPosition).applyQuaternion(this.kenInverse);
+    this.layString(end, tama, free);
+    const path = this.stringPath;
+    free = Math.max(MINIMUM_FREE_STRING, free - path.lengthToLastBend);
+    if (free === this.ropeFree && this.stringPoint.distanceToSquared(this.ropeAnchor) < 1e-14
+      && path.anchor.distanceToSquared(this.ropeKen) < 1e-14) return;
+    this.setRope(path.anchor, this.stringPoint, free);
+    // Draw the ball in for string taken up at a stroke before the joint sees
+    // an overlong rope and corrects it with a velocity of its own.
+    if (this.stringTakeUp > 0) this.limitRope();
+    if (this.stringLetOut > 0) this.letOutRope();
   }
 
-  private setRope(anchor: Vector3, free: number) {
+  /** Bring the string's course over the ken up to date for a far end `cord` away at most. */
+  private layString(end: Vector3, tama: Vector3, cord: number) {
+    const path = this.stringPath;
+    if (this.stringLaid) {
+      // Nothing about the string's course changes while its far end holds still against the ken.
+      if (end.distanceToSquared(this.solvedEnd) < 1e-18) return;
+      const before = path.lengthTo(end);
+      const followed = end.distanceToSquared(this.solvedEnd) < STRING_LAID_SLACK ** 2;
+      // A barely slack string still lies on the wood the way it was laid, so
+      // it is followed just as a loaded one is.
+      path.update(end, true, STRING_KEN_FRICTION, tama, BALL_RADIUS);
+      this.solvedEnd.copy(end);
+      const length = path.lengthTo(end);
+      // Wood is found under the string only once a stretch has cut a little
+      // way in, so bending the string around it takes up length at a stroke.
+      if (this.stringLoaded) this.stringTakeUp += Math.max(0, length - before);
+      // Bends slide and lift a step at a time, so they give string back at a
+      // stroke too. Where the string was holding a ball it has followed all
+      // along, that string but for friction's share would have gone out to the
+      // ball smoothly, with nothing lost.
+      const wasHolding = this.stringLoaded && followed;
+      const slipped = Math.max(0, before - length - path.rubbed);
+      if (wasHolding) this.stringLetOut += Math.min(STRING_SMOOTH_SLIP, slipped);
+      // The ball is about to be let out to the end of that string, so it is
+      // not slack the string is left with.
+      const slack = cord - length - this.stringLetOut;
+      let margin = STRING_LOADED_MARGIN;
+      if (this.stringLoaded) margin = STRING_RELEASE_MARGIN;
+      this.stringLoaded = slack < margin;
+      if (slack <= STRING_LAID_SLACK) return;
+      this.stringLaid = false;
+      this.slackBudget = 0;
+    }
+    // A slack string has no say over the ball. Its course can lengthen no
+    // faster than the ball moves against the ken, so the last solution stays a
+    // safe bound until that movement has used up the slack it found.
+    if (end.distanceTo(this.solvedEnd) < this.slackBudget) return;
+    path.update(end, false, STRING_KEN_FRICTION, tama, BALL_RADIUS);
+    let slack = cord - path.lengthTo(end);
+    if (slack > STRING_FREE_SLACK) {
+      path.layAfresh(end, tama, BALL_RADIUS);
+      slack = cord - path.lengthTo(end);
+    }
+    this.solvedEnd.copy(end);
+    this.slackBudget = slack - STRING_LAID_SLACK;
+    this.stringLaid = slack < STRING_LAID_SLACK;
+    this.stringLoaded = slack < STRING_LOADED_MARGIN;
+  }
+
+  private setRope(kenAnchor: Vector3, anchor: Vector3, free: number) {
+    this.ropeKen.copy(kenAnchor);
     this.ropeAnchor.copy(anchor);
     this.ropeFree = free;
+    this.rope.setAnchor1(toPhysicsVector(kenAnchor));
     this.rope.setAnchor2(toPhysicsVector(anchor));
     // Rapier's rope is a distance limit on its linear X axis (raw axis 0); the
     // typed wrapper exposes no setter, so change it through its joint set.
@@ -572,22 +726,71 @@ export class KendamaPhysics {
     // Rapier's unilateral rope joint supplies the physical tension and angular
     // response. Remove its submillimeter solver drift without pulling a slack
     // string taut. Only the ball moves: the player holds the ken in place.
-    const a = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
+    const a = this.kenAnchor.copy(this.ropeKen).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
       .add(this.scratch.copy(this.ken.translation()));
     const b = this.ballArm.copy(this.ropeAnchor).applyQuaternion(this.bodyRotation.copy(this.ball.rotation()))
       .add(this.scratch.copy(this.ball.translation()));
     const delta = b.sub(a);
-    const allowed = this.spatial ? this.ropeFree : Math.sqrt(this.ropeFree ** 2 - delta.z ** 2);
+    // A wound string can leave less free length than the depth between its last
+    // bend and the practice plane; the ball is then held right at that bend.
+    const allowed = this.spatial ? this.ropeFree : Math.sqrt(Math.max(0, this.ropeFree ** 2 - delta.z ** 2));
     if (!this.spatial) delta.z = 0;
     const distance = delta.length();
+    const taken = this.stringTakeUp;
+    this.stringTakeUp = 0;
     if (distance <= allowed) return;
     const direction = delta.divideScalar(distance);
     const excess = distance - allowed;
     this.ball.setTranslation(this.scratch.copy(this.ball.translation()).addScaledVector(direction, -excess), true);
+    // Drawing the ball in for string taken up at a stroke raises it without the
+    // slowing a gradual climb would have caused. Take that height out of its
+    // motion against the wood, so a late-found bend cannot add energy.
+    const height = -direction.y * Math.min(excess, taken);
+    if (height <= 0) return;
+    const anchorVelocity = this.scratch.copy(this.ken.raw.velocityAtPoint(
+      this.nextKenAnchor.copy(a).multiplyScalar(PHYSICS_UNITS_PER_METER))).divideScalar(PHYSICS_UNITS_PER_METER);
+    const relative = this.velocity.copy(this.ball.linvel()).sub(anchorVelocity);
+    const speedSquared = relative.lengthSq();
+    if (speedSquared === 0) return;
+    const gravity = Math.abs(this.world.gravity.y) / PHYSICS_UNITS_PER_METER;
+    const kept = Math.sqrt(Math.max(0, 1 - 2 * gravity * height / speedSquared));
+    this.ball.setLinvel(relative.multiplyScalar(kept).add(anchorVelocity), true);
+  }
+
+  /**
+   * Let the ball out to the end of string its bends gave back at a stroke.
+   * Left slack, that string would be taken up with a jerk and the energy of
+   * the jerk lost, though a string sliding smoothly over wood loses only what
+   * friction takes. The height the ball gives up goes into its motion instead.
+   */
+  private letOutRope() {
+    const a = this.kenAnchor.copy(this.ropeKen).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
+      .add(this.scratch.copy(this.ken.translation()));
+    const b = this.ballArm.copy(this.ropeAnchor).applyQuaternion(this.bodyRotation.copy(this.ball.rotation()))
+      .add(this.scratch.copy(this.ball.translation()));
+    const delta = b.sub(a);
+    const allowed = this.spatial ? this.ropeFree : Math.sqrt(Math.max(0, this.ropeFree ** 2 - delta.z ** 2));
+    if (!this.spatial) delta.z = 0;
+    const distance = delta.length();
+    const given = this.stringLetOut;
+    this.stringLetOut = 0;
+    if (distance >= allowed || distance === 0) return;
+    const direction = delta.divideScalar(distance);
+    const out = Math.min(allowed - distance, given);
+    this.ball.setTranslation(this.scratch.copy(this.ball.translation()).addScaledVector(direction, out), true);
+    const anchorVelocity = this.scratch.copy(this.ken.raw.velocityAtPoint(
+      this.nextKenAnchor.copy(a).multiplyScalar(PHYSICS_UNITS_PER_METER))).divideScalar(PHYSICS_UNITS_PER_METER);
+    const relative = this.velocity.copy(this.ball.linvel()).sub(anchorVelocity);
+    const speedSquared = relative.lengthSq();
+    if (speedSquared === 0) return;
+    const gravity = Math.abs(this.world.gravity.y) / PHYSICS_UNITS_PER_METER;
+    const drop = -direction.y * out;
+    const gained = Math.sqrt(Math.max(0, 1 + 2 * gravity * drop / speedSquared));
+    this.ball.setLinvel(relative.multiplyScalar(gained).add(anchorVelocity), true);
   }
 
   private dampTautSwing(dt: number) {
-    const anchor = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
+    const anchor = this.kenAnchor.copy(this.ropeKen).applyQuaternion(this.bodyRotation.copy(this.ken.rotation()))
       .add(this.scratch.copy(this.ken.translation()));
     const ballAnchor = this.ballArm.copy(this.ropeAnchor).applyQuaternion(this.bodyRotation.copy(this.ball.rotation()))
       .add(this.scratch.copy(this.ball.translation()));
@@ -618,60 +821,6 @@ export class KendamaPhysics {
     this.ball.setAngvel(spin, true);
   }
 
-  private rubStringOnKen(dt: number) {
-    // The drawn string passes through the ken, but a real one is dragged over
-    // its wood and wraps it. Capstan friction T(1 - e^(-mu theta)) resists
-    // sliding for the bend angle a straight string would need to clear the ken.
-    // The sarado carries the string hole, so its contact is knot loss instead.
-    const kenRotation = this.bodyRotation.copy(this.ken.rotation());
-    const anchor = this.kenAnchor.copy(KEN_ANCHOR).applyQuaternion(kenRotation)
-      .add(this.scratch.copy(this.ken.translation()));
-    const ballAnchor = this.ballArm.copy(this.ropeAnchor).applyQuaternion(this.ballRotation.copy(this.ball.rotation()))
-      .add(this.scratch.copy(this.ball.translation()));
-    const direction = this.direction.copy(ballAnchor).sub(anchor);
-    const length = direction.length();
-    if (length < this.ropeFree - TAUT_DISTANCE_TOLERANCE) return;
-    this.kenInverse.copy(kenRotation).invert();
-    const kenPosition = this.nextKenAnchor.copy(this.ken.translation());
-    let wrap = 0;
-    for (let sample = 1; sample < STRING_SAMPLES; sample++) {
-      const along = sample / STRING_SAMPLES;
-      const point = this.stringPoint.lerpVectors(anchor, ballAnchor, along).sub(kenPosition)
-        .applyQuaternion(this.kenInverse);
-      let depth = -Infinity;
-      for (const { origin, axis, profile, stringMount } of this.kenSolids) {
-        if (stringMount) continue;
-        const dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - origin.z;
-        const height = dx * axis.x + dy * axis.y + dz * axis.z;
-        if (height < profile[0][0] || height > profile[profile.length - 1][0]) continue;
-        let index = 1;
-        while (profile[index][0] < height) index++;
-        const low = profile[index - 1], high = profile[index];
-        const radius = low[1] + (high[1] - low[1]) * (height - low[0]) / (high[0] - low[0] || 1);
-        const radial = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - height * height));
-        depth = Math.max(depth, radius + STRING_RADIUS - radial);
-      }
-      if (depth <= 0) continue;
-      const distance = along * length;
-      wrap = Math.max(wrap, Math.atan2(depth, distance) + Math.atan2(depth, length - distance));
-    }
-    wrap -= STRING_DRAPE_ANGLE;
-    if (wrap <= 0) return;
-    if (!this.spatial) direction.z = 0;
-    direction.normalize();
-    const anchorVelocity = this.scratch.copy(this.ken.raw.velocityAtPoint(
-      this.stringPoint.copy(anchor).multiplyScalar(PHYSICS_UNITS_PER_METER)))
-      .divideScalar(PHYSICS_UNITS_PER_METER);
-    const tangent = this.velocity.copy(this.ball.linvel()).sub(anchorVelocity);
-    tangent.addScaledVector(direction, -tangent.dot(direction));
-    const speed = tangent.length();
-    if (speed === 0) return;
-    const gravity = this.world.gravity.y / PHYSICS_UNITS_PER_METER;
-    const tension = Math.max(0, this.ball.mass() * (speed * speed / length + gravity * direction.y));
-    const impulse = Math.min(tension * -Math.expm1(-STRING_KEN_FRICTION * wrap) * dt, this.ball.mass() * speed);
-    this.ball.applyImpulse(tangent.multiplyScalar(-impulse / speed), true);
-  }
-
   sample(alpha: number) {
     const pose = {
       kenPosition: this.previousKen.clone().lerp(vec(this.ken.translation()), alpha),
@@ -681,10 +830,12 @@ export class KendamaPhysics {
     };
     // Rotating off-center anchors trace arcs, so interpolating two valid ticks
     // can still overextend their separation. Keep the displayed string bounded.
-    const a = KEN_ANCHOR.clone().applyQuaternion(pose.kenRotation).add(pose.kenPosition);
+    const path = this.stringPath;
+    const a = path.anchor.clone().applyQuaternion(pose.kenRotation).add(pose.kenPosition);
     const b = BALL_ANCHOR.clone().applyQuaternion(pose.ballRotation).add(pose.ballPosition);
     const delta = b.sub(a);
-    const allowed = this.spatial ? ROPE_LENGTH : Math.sqrt(ROPE_LENGTH ** 2 - delta.z ** 2);
+    const reach = ROPE_LENGTH - path.lengthToLastBend;
+    const allowed = this.spatial ? reach : Math.sqrt(Math.max(0, reach ** 2 - delta.z ** 2));
     if (!this.spatial) delta.z = 0;
     const distance = delta.length();
     if (distance > allowed) {
@@ -692,7 +843,20 @@ export class KendamaPhysics {
       const excess = distance - allowed;
       pose.ballPosition.addScaledVector(delta, -excess);
     }
-    return pose;
+    const stringBends = path.bends.map(bend => bend.clone().applyQuaternion(pose.kenRotation).add(pose.kenPosition));
+    return { ...pose, stringBends, stringLoaded: this.stringLoaded };
+  }
+
+  /** Where the free stretch of string leaves the ken: the last wood it touches, or its hole. */
+  stringLeavesKen() {
+    return this.ropeKen.clone().applyQuaternion(quat(this.ken.rotation())).add(vec(this.ken.translation()));
+  }
+
+  /** String in use from the hole, over the ken and around the tama, to its attachment. */
+  stringLength() {
+    const a = this.ropeKen.clone().applyQuaternion(quat(this.ken.rotation())).add(vec(this.ken.translation()));
+    const b = this.ropeAnchor.clone().applyQuaternion(quat(this.ball.rotation())).add(vec(this.ball.translation()));
+    return ROPE_LENGTH - this.ropeFree + a.distanceTo(b);
   }
 
   ropeDistance() {

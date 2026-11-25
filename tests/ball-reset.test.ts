@@ -4,7 +4,7 @@ import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
-  BALL_ANCHOR, FLOOR_Y, KEN_ANCHOR, ROPE_LENGTH,
+  BALL_ANCHOR, FLOOR_Y, ROPE_LENGTH,
   createPhysics, type KendamaPhysics,
 } from '../src/physics';
 
@@ -31,7 +31,7 @@ test('oriented reset starts motionless with the requested receiver presented', a
     const start = vector(physics.ball.translation());
     assert.equal(vector(physics.ball.linvel()).length(), 0);
     assert.equal(vector(physics.ball.angvel()).length(), 0);
-    assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
+    assert.ok(Math.abs(physics.stringLength() - ROPE_LENGTH) < 1e-6);
     for (let tick = 0; tick < 240; tick++) physics.step();
     assert.ok(vector(physics.ball.translation()).distanceTo(start) < 0.0001);
   } finally { physics.dispose(); }
@@ -70,12 +70,12 @@ test('ball-only reset preserves a moved and rotated ken and stops the swing imme
       assert.equal(vector(physics.ball.linvel()).length(), 0);
       assert.equal(vector(physics.ball.angvel()).length(), 0);
       const start = vector(physics.ball.translation());
-      const anchor = KEN_ANCHOR.clone().applyQuaternion(new Quaternion().copy(kenRotation)).add(kenPosition);
+      const anchor = physics.stringLeavesKen();
       const ballAnchor = BALL_ANCHOR.clone().applyQuaternion(new Quaternion().copy(physics.ball.rotation())).add(start);
-      assert.ok(Math.abs(start.x - anchor.x) < 1e-7, 'The ball must hang below the current rotated ken attachment.');
+      assert.ok(Math.abs(start.x - anchor.x) < 1e-7, 'The ball must hang below where its string leaves the rotated ken.');
       assert.ok(Math.abs(ballAnchor.x - start.x) < 1e-7, 'The ball attachment must sit vertically over its center.');
       assert.ok(start.y < anchor.y);
-      assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
+      assert.ok(Math.abs(physics.stringLength() - ROPE_LENGTH) < 1e-6);
       for (const alpha of [0, 0.5, 1]) {
         assert.ok(physics.sample(alpha).ballPosition.distanceTo(start) < 1e-7,
           'The reset must discard the previous rendered ball swing.');

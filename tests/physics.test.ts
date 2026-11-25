@@ -223,7 +223,7 @@ test('reset after cup contact preserves only the string and restores the initial
     physics.reset();
     assertFreeContact(physics);
     assert.ok(new Vector3().copy(physics.ball.translation()).distanceTo(original) < 1e-8);
-    assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
+    assert.ok(Math.abs(physics.stringLength() - ROPE_LENGTH) < 1e-6);
     assert.equal(new Vector3().copy(physics.ball.linvel()).length(), 0);
   });
 });
@@ -244,7 +244,7 @@ test('reset starts motionless below the ken and stays still until the grip moves
       // Kinematic velocity is derived from the next pose during the solver step;
       // reset must schedule an unchanged pose, regardless of prior movement.
       assert.ok(new Vector3().copy(physics.ken.nextTranslation()).distanceTo(physics.ken.translation()) < 1e-7);
-      assert.ok(Math.abs(physics.ropeDistance() - ROPE_LENGTH) < 1e-6);
+      assert.ok(Math.abs(physics.stringLength() - ROPE_LENGTH) < 1e-6);
       for (const alpha of [0, 0.5, 1]) {
         assert.ok(physics.sample(alpha).ballPosition.distanceTo(start) < 1e-7,
           'Reset must also discard the previous rendered swing.');

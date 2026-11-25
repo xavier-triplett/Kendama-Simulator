@@ -56,6 +56,7 @@ async function main() {
   const physics = physicsResult.value;
   physics.setSpatialMode(true);
   const scene = sceneResult.value;
+  scene.setStringObstacle(point => { physics.stringPath.clear(point); });
   const audio = new ImpactAudio();
   let practiceStorage: Storage | null = null;
   try { practiceStorage = window.localStorage; } catch { practiceStorage = null; }
@@ -222,6 +223,7 @@ async function main() {
   let previousTime = performance.now();
   let accumulator = 0;
   let frames = 0;
+  let ticks = 0;
   scene.renderer.domElement.addEventListener('webglcontextlost', () => {
     input.stop();
     accumulator = 0;
@@ -235,9 +237,15 @@ async function main() {
   });
   if (scene.contextLost) status.textContent = 'Graphics connection lost. Waiting for the browser to restore it.';
   Object.defineProperty(window, '__kendama', { value: {
-    snapshot: () => ({ ready: true, frames, spatial: physics.spatial, timeScale,
+    snapshot: () => ({ ready: true, frames, ticks, spatial: physics.spatial, timeScale,
       ken: { ...physics.ken.translation() }, ball: { ...physics.ball.translation() },
-      target: physics.target.toArray(), ropeDistance: physics.ropeDistance() }),
+      target: physics.target.toArray(), ropeDistance: physics.ropeDistance(),
+      angle: physics.targetAngle, ballVelocity: { ...physics.ball.linvel() }, ballRotation: { ...physics.ball.rotation() },
+      ballSpin: { ...physics.ball.angvel() }, touchingKen: physics.touchingKen(),
+      stringLength: physics.stringLength(), stringBends: physics.stringPath.bends.length,
+      stringLeavesKen: physics.stringLeavesKen().toArray() }),
+    // The world point a pixel stands for at the ken's depth, as a drag starting there would use it.
+    project: (x: number, y: number) => scene.pointerToWorld(x, y, physics.target.z).toArray(),
   } });
   document.addEventListener('visibilitychange', () => {
     previousTime = performance.now(); accumulator = 0;
@@ -280,6 +288,7 @@ async function main() {
         }
       }
       physics.step();
+      ticks++;
       if (demoTick < 0) {
         const previousAttempts = practice.attempts;
         const previousReceiver = practice.receiver;
@@ -299,7 +308,8 @@ async function main() {
     }
     const pose = physics.sample(accumulator / STEP);
     const renderingStarted = profile ? performance.now() : 0;
-    scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation, frameDelta * timeScale);
+    scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation, frameDelta * timeScale,
+      pose.stringBends, pose.stringLoaded);
     profile?.record(elapsed, renderingStarted - frameStarted, performance.now() - renderingStarted, intervals);
     frames++;
     requestAnimationFrame(frame);
