@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "tsx --test tests/*.test.ts",
-    "benchmark": "tsx scripts/benchmark-physics.ts"
+    "benchmark": "tsx scripts/benchmark-physics.ts",
+    "drive": "tsx scripts/drive-app.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.19.0",
