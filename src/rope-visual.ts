@@ -222,7 +222,10 @@ export class RopeVisual {
       const anchorAngle = toKen.angleTo(toAnchor);
       if (anchorAngle > tangentAngle) {
         across.copy(toAnchor).addScaledVector(toKen, -toAnchor.dot(toKen));
-        if (across.lengthSq() < 1e-12) across.set(-toKen.y, toKen.x, 0);
+        if (across.lengthSq() < 1e-12) {
+          if (Math.abs(toKen.z) < 0.9) across.set(-toKen.y, toKen.x, 0);
+          else across.set(0, -toKen.z, toKen.y);
+        }
         across.normalize();
         meets = surface(tangentAngle, this.tangentPoint);
         arc = radius * (anchorAngle - tangentAngle);

@@ -47,6 +47,18 @@ const KEY_NAMES: Record<string, [string, number]> = {
 
 export const sleep = (milliseconds: number) => new Promise<void>(done => { setTimeout(done, milliseconds); });
 
+async function releaseBrowser(browser: ChildProcess | undefined, socket: WebSocket | undefined, profile: string): Promise<void> {
+  socket?.close();
+  browser?.kill();
+  await sleep(300);
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch {
+    // Chromium can still be releasing files after its process exits.
+    console.warn(`Left the browser's temporary profile behind: ${profile}`);
+  }
+}
+
 /** The browser key name and Windows key code for a physical key such as `KeyA`. */
 function keyFor(code: string): [string, number] {
   const named = KEY_NAMES[code];
@@ -92,37 +104,67 @@ export class AppHand {
     if (!executable) throw new Error('No Chrome or Edge found. Set KENDAMA_BROWSER to a Chromium browser.');
     // A throwaway profile keeps this well away from anyone's own browser.
     const profile = mkdtempSync(join(tmpdir(), 'kendama-hand-'));
-    const browser = spawn(executable, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-      `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', 'about:blank'],
-    { stdio: 'ignore' });
-    const portFile = join(profile, 'DevToolsActivePort');
-    let port = '';
-    for (let attempt = 0; attempt < 150 && port === ''; attempt++) {
-      await sleep(100);
-      // The file appears before the browser has finished writing it, and is locked until then.
-      try {
-        port = readFileSync(portFile, 'utf8').split('\n')[0].trim();
-      } catch {
-        port = '';
+    let browser: ChildProcess | undefined;
+    let socket: WebSocket | undefined;
+    let hand: AppHand | undefined;
+    try {
+      browser = spawn(executable, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+        `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', 'about:blank'],
+      { stdio: 'ignore', windowsHide: true });
+      let startupError: Error | undefined;
+      browser.on('error', error => { startupError = error; });
+      const portFile = join(profile, 'DevToolsActivePort');
+      let port = '';
+      for (let attempt = 0; attempt < 150 && port === ''; attempt++) {
+        await sleep(100);
+        if (startupError) throw startupError;
+        if (browser.exitCode !== null || browser.signalCode !== null) throw new Error('The browser exited during startup.');
+        // The file appears before the browser has finished writing it, and is locked until then.
+        try {
+          const portContent = readFileSync(portFile, 'utf8');
+          port = portContent.split('\n')[0].trim();
+        } catch {
+          port = '';
+        }
       }
+      if (port === '') throw new Error('The browser did not open its control port.');
+      const opened = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`,
+        { method: 'PUT', signal: AbortSignal.timeout(REPLY_TIMEOUT) });
+      if (!opened.ok) throw new Error(`Could not open the browser page (HTTP ${opened.status}).`);
+      const page: unknown = await opened.json();
+      if (typeof page !== 'object' || page === null || !('webSocketDebuggerUrl' in page)
+        || typeof page.webSocketDebuggerUrl !== 'string') throw new Error('The browser did not provide a page connection.');
+      const pageSocket = new WebSocket(page.webSocketDebuggerUrl);
+      socket = pageSocket;
+      await new Promise<void>((ready, failed) => {
+        const finish = (error?: Error) => {
+          clearTimeout(timeout);
+          pageSocket.removeEventListener('open', onOpen);
+          pageSocket.removeEventListener('error', onError);
+          pageSocket.removeEventListener('close', onError);
+          if (error) failed(error);
+          else ready();
+        };
+        const onOpen = () => finish();
+        const onError = () => finish(new Error('Could not connect to the browser page.'));
+        const timeout = setTimeout(() => finish(new Error('The browser page connection timed out.')), REPLY_TIMEOUT);
+        pageSocket.addEventListener('open', onOpen);
+        pageSocket.addEventListener('error', onError);
+        pageSocket.addEventListener('close', onError);
+      });
+      hand = new AppHand(browser, pageSocket, profile);
+      await hand.send('Page.enable');
+      for (let attempt = 0; attempt < 300; attempt++) {
+        const ready = await hand.evaluate<boolean>('Boolean(window.__kendama?.snapshot?.().ready)');
+        if (ready) return hand;
+        await sleep(100);
+      }
+      throw new Error(`The app at ${url} did not finish loading.`);
+    } catch (error) {
+      if (hand) await hand.close();
+      else await releaseBrowser(browser, socket, profile);
+      throw error;
     }
-    if (port === '') throw new Error('The browser did not open its control port.');
-    const opened = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' });
-    const page = await opened.json() as { webSocketDebuggerUrl: string };
-    const socket = new WebSocket(page.webSocketDebuggerUrl);
-    await new Promise<void>((ready, failed) => {
-      socket.addEventListener('open', () => { ready(); });
-      socket.addEventListener('error', () => { failed(new Error('Could not connect to the browser page.')); });
-    });
-    const hand = new AppHand(browser, socket, profile);
-    await hand.send('Page.enable');
-    for (let attempt = 0; attempt < 300; attempt++) {
-      const ready = await hand.evaluate<boolean>('Boolean(window.__kendama?.snapshot?.().ready)');
-      if (ready) return hand;
-      await sleep(100);
-    }
-    await hand.close();
-    throw new Error(`The app at ${url} did not finish loading.`);
   }
 
   private send(method: string, parameters: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
@@ -141,13 +183,29 @@ export class AppHand {
         if (reply.error) failed(new Error(`${method}: ${reply.error.message}`));
         else done(reply.result ?? {});
       });
-      this.socket.send(JSON.stringify({ id, method, params: parameters }));
+      try {
+        this.socket.send(JSON.stringify({ id, method, params: parameters }));
+      } catch (error) {
+        clearTimeout(overdue);
+        this.pending.delete(id);
+        failed(error);
+      }
     });
   }
 
   /** Read a value out of the page. Used for the app's own reports, never to steer the physics. */
   async evaluate<Value>(expression: string): Promise<Value> {
     const reply = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    const details = reply.exceptionDetails;
+    if (typeof details === 'object' && details !== null) {
+      const exception = Reflect.get(details, 'exception');
+      let message = 'Browser page evaluation failed.';
+      if (typeof exception === 'object' && exception !== null) {
+        const description = Reflect.get(exception, 'description');
+        if (typeof description === 'string') message = description;
+      }
+      throw new Error(message);
+    }
     const result = reply.result as { value?: Value } | undefined;
     return result?.value as Value;
   }
@@ -263,14 +321,6 @@ export class AppHand {
 
   async close(): Promise<void> {
     await this.send('Browser.close').catch(() => undefined);
-    this.socket.close();
-    await sleep(300);
-    this.browser.kill();
-    try {
-      rmSync(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {
-      // The browser can still be releasing its profile; the folder is harmless but worth naming.
-      console.warn(`Left the browser's temporary profile behind: ${this.profile}`);
-    }
+    await releaseBrowser(this.browser, this.socket, this.profile);
   }
 }

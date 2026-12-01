@@ -46,9 +46,9 @@ function surfaceBounds(collider: RAPIER.Collider, boreSensitive: boolean): Surfa
   const vertices: number[] = [];
   if (shape instanceof RAPIER.ConvexPolyhedron) vertices.push(...shape.vertices);
   else {
-    const extents = shape instanceof RAPIER.Ball
-      ? new Vector3().setScalar(shape.radius)
-      : shape instanceof RAPIER.Cuboid ? shape.halfExtents : null;
+    let extents: RAPIER.Vector | null = null;
+    if (shape instanceof RAPIER.Ball) extents = new Vector3().setScalar(shape.radius);
+    else if (shape instanceof RAPIER.Cuboid) extents = shape.halfExtents;
     if (!extents) throw new Error('Unsupported tama contact surface');
     for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
       vertices.push(x * extents.x, y * extents.y, z * extents.z);

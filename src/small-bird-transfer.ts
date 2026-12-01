@@ -45,8 +45,10 @@ export class SmallBirdTransfer {
       && local.x > 0.028 && local.x < 0.044 && local.y > 0.051 && local.y < 0.073
       && Math.abs(local.z) < 0.006 && stallSupported(physics, 'small');
     this.contactTicks = seated ? this.contactTicks + 1 : 0;
-    this.settledTicks = seated && Math.hypot(velocity.x, velocity.y, velocity.z) < 0.05
-      ? this.settledTicks + 1 : 0;
+    if (seated) {
+      const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+      this.settledTicks = speed < 0.05 ? this.settledTicks + 1 : 0;
+    } else this.settledTicks = 0;
     if (!this.fixedTarget && this.tick > LAUNCH_TICKS + 20 && this.contactTicks >= 6) {
       this.fixedTarget = grip.position.clone();
     }

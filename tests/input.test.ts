@@ -43,8 +43,8 @@ function inputFixture(events: EventTarget) {
   };
   const key = (type: 'keydown' | 'keyup', code: string, modifiers: Partial<Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat', boolean>> = {}) =>
     dispatch(events, type, { code, repeat: false, shiftKey: false, ...modifiers });
-  const pointer = (type: string, x: number, y: number, button = 0, shiftKey = false) =>
-    dispatch(element, type, { pointerId: 1, button, clientX: x, clientY: y, shiftKey });
+  const pointer = (type: string, x: number, y: number, button = 0, shiftKey = false, pointerId = 1) =>
+    dispatch(element, type, { pointerId, button, clientX: x, clientY: y, shiftKey });
   const wheel = (deltaY: number) => dispatch(element, 'wheel', { deltaY });
   const step = (count = 1) => { for (let tick = 0; tick < count; tick++) input.step(1 / 120); };
   const pose = () => [...physics.target.toArray(), physics.targetAngle, physics.targetPitch, physics.targetYaw];
@@ -52,6 +52,52 @@ function inputFixture(events: EventTarget) {
     setProjectionScale: (scale: number) => { projectionScale = scale; },
     blur: () => dispatch(events, 'blur'), focus: () => dispatch(events, 'focus'), intents: () => intents };
 }
+
+for (const eventType of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  test(`${eventType} from another pointer preserves the active drag`, () => withInputFixture(f => {
+    f.pointer('pointerdown', 0, 0);
+    f.pointer('pointermove', 1000, 200);
+    f.step();
+    const previous = f.physics.target.clone();
+    f.pointer(eventType, 0, 0, 0, false, 2);
+    assert.equal(f.captured.has(1), true);
+    f.step();
+    assert.ok(f.physics.target.x > previous.x && f.physics.target.y > previous.y);
+  }));
+
+  for (const mode of ['translation', 'shift roll', 'spatial rotation', 'planar rotation']) {
+    test(`${eventType} stops queued ${mode}`, () => withInputFixture(f => {
+      const button = mode.endsWith('rotation') ? 2 : 0;
+      const shift = mode === 'shift roll';
+      if (mode === 'planar rotation') {
+        f.physics.spatial = false;
+        f.physics.target.z = 0;
+        f.input.sync();
+      }
+      f.pointer('pointerdown', 0, 0, button, shift);
+      f.pointer('pointermove', 1000, 200, button, shift);
+      f.step();
+      const released = f.pose();
+      f.pointer(eventType, 1000, 200, button, shift);
+      f.step(120);
+      assert.deepEqual(f.pose(), released);
+      assert.equal(f.captured.size, 0);
+    }));
+  }
+}
+
+test('releasing a translation drag preserves held keyboard rotation', () => withInputFixture(f => {
+  f.pointer('pointerdown', 0, 0);
+  f.pointer('pointermove', 1000, 200);
+  f.key('keydown', 'ArrowLeft');
+  f.step();
+  const position = f.physics.target.clone();
+  const angle = f.physics.targetAngle;
+  f.pointer('pointerup', 1000, 200);
+  f.step(20);
+  assert.deepEqual(f.physics.target.toArray(), position.toArray());
+  assert.ok(f.physics.targetAngle > angle);
+}));
 
 test('WASD stays available for receiver presets and never translates the grip', () => withInputFixture(f => {
   const original = f.pose();

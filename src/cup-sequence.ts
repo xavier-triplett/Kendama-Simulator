@@ -45,9 +45,8 @@ export class CupSequence {
       if (this.stage === this.finalStage) { this.finished = true; return; }
       this.stage++;
       this.tick = 0;
-      this.transfer = this.stage === 3
-        ? new BaseSpikeTransfer(this.physics, this.grip)
-        : new CupTransfer(this.physics, this.grip, this.stage === 1 ? 'small' : 'base');
+      if (this.stage === 3) this.transfer = new BaseSpikeTransfer(this.physics, this.grip);
+      else this.transfer = new CupTransfer(this.physics, this.grip, this.stage === 1 ? 'small' : 'base');
     }
     if (this.stage === 0) this.firstCup();
     else this.transfer!.advance();

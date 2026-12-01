@@ -54,8 +54,9 @@ export class CupDemo {
     this.grip.target.set(x, y + (this.physics.resetHeight - 0.45), 0);
     this.grip.targetAngle = this.physics.targetAngle;
     const { rim, normal } = cupFeature(this.physics, this.kind);
-    const radius = this.kind === 'big' ? DIM.bigCupRadius
-      : this.kind === 'small' ? DIM.smallCupRadius : DIM.bottomCupRadius;
+    let radius = DIM.bottomCupRadius;
+    if (this.kind === 'big') radius = DIM.bigCupRadius;
+    else if (this.kind === 'small') radius = DIM.smallCupRadius;
     const offset = rim.sub(this.physics.ken.translation())
       .addScaledVector(normal, Math.sqrt(DIM.ballRadius ** 2 - radius ** 2));
     this.cushion.command(this.physics, this.grip, offset, this.tick >= 70,

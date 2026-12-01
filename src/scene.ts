@@ -28,9 +28,14 @@ export class KendamaScene {
   private frameTop = 1;
   private frameBottom = 1;
   private cameraFramed = false;
-  private cameraHeld = false;
-  private readonly holdCamera = () => { this.cameraHeld = true; };
-  private readonly releaseCamera = () => { this.cameraHeld = false; };
+  private cameraPointer: number | null = null;
+  private readonly holdCamera = (event: PointerEvent) => {
+    if (this.cameraPointer === null) this.cameraPointer = event.pointerId;
+  };
+  private readonly releaseCamera = (event: PointerEvent) => {
+    if (event.pointerId === this.cameraPointer) this.cameraPointer = null;
+  };
+  private readonly releaseCameraOnBlur = () => { this.cameraPointer = null; };
   private readonly ken = new THREE.Group();
   private readonly ball = new THREE.Group();
   private readonly keyLight = new THREE.DirectionalLight(0xfff3e2, 3.0);
@@ -87,11 +92,11 @@ export class KendamaScene {
     this.renderer.domElement.addEventListener('webglcontextlost', this.contextLostHandler);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.contextRestoredHandler);
     // Keep the projection fixed from the first pointer sample through release.
-    this.renderer.domElement.addEventListener('pointerdown', this.holdCamera);
+    container.addEventListener('gotpointercapture', this.holdCamera);
     container.addEventListener('lostpointercapture', this.releaseCamera);
     window.addEventListener('pointerup', this.releaseCamera);
     window.addEventListener('pointercancel', this.releaseCamera);
-    window.addEventListener('blur', this.releaseCamera);
+    window.addEventListener('blur', this.releaseCameraOnBlur);
 
     this.scene.background = new THREE.Color(0xbfc3c7);
     this.scene.fog = new THREE.Fog(0xbfc3c7, 3.6, 8);
@@ -190,7 +195,7 @@ export class KendamaScene {
 
   resetRope(): void {
     this.rope.reset();
-    this.cameraHeld = false;
+    this.cameraPointer = null;
     this.cameraFramed = false;
   }
 
@@ -246,7 +251,7 @@ export class KendamaScene {
   }
 
   private frameCamera(deltaSeconds: number): void {
-    if (this.cameraHeld || this.kenBounds.length !== 8) return;
+    if (this.cameraPointer !== null || this.kenBounds.length !== 8) return;
     for (let i = 0; i < 8; i++) {
       this.framePoints[i].copy(this.kenBounds[i]).applyQuaternion(this.ken.quaternion).add(this.ken.position);
       // A sphere's framing must not wobble as its orientation changes.
@@ -360,11 +365,11 @@ export class KendamaScene {
     this.resolutionQuery?.removeEventListener('change', this.resolutionChanged);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
-    this.renderer.domElement.removeEventListener('pointerdown', this.holdCamera);
+    this.container.removeEventListener('gotpointercapture', this.holdCamera);
     this.container.removeEventListener('lostpointercapture', this.releaseCamera);
     window.removeEventListener('pointerup', this.releaseCamera);
     window.removeEventListener('pointercancel', this.releaseCamera);
-    window.removeEventListener('blur', this.releaseCamera);
+    window.removeEventListener('blur', this.releaseCameraOnBlur);
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     this.scene.traverse((object) => {

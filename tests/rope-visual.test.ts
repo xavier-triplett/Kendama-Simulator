@@ -126,6 +126,24 @@ test('visual rope stays outside the tama during physical Around the world catche
   } finally { physics.dispose(); }
 });
 
+test('antipodal rope wrapping stays outside the ball on every world axis', () => {
+  const center = new Vector3(0, 0.5, 0);
+  const radius = 0.03004;
+  for (const axis of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]) {
+    for (const direction of [-1, 1]) {
+      const rope = new RopeVisual();
+      const a = center.clone().addScaledVector(axis, direction * 0.4);
+      const b = center.clone().addScaledVector(axis, -direction * 0.02959385);
+      const points = rope.update(a, b, 0, center, radius);
+      assert.ok(points[0].distanceTo(a) < 1e-12);
+      assert.ok(points.at(-1)!.distanceTo(b) < 1e-12);
+      for (const point of points.slice(1, -1)) {
+        assert.ok(point.distanceTo(center) >= radius - 1e-10, `Rope cut through ball along ${axis.toArray()}`);
+      }
+    }
+  }
+});
+
 test('a taut rope wraps continuously around the ball when its attachment faces away from the ken', () => {
   const center = new Vector3(0, 0.5, 0), b = new Vector3(0, 0.52959385, 0);
   for (const separation of [0.398, 0.4]) {

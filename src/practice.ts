@@ -91,6 +91,12 @@ export class PracticeSession {
   }
 
   ignoreMotion() {
+    if (this.caught) {
+      this.attempts = 1;
+      this.attemptCounts[this.drill.id] = 1;
+      this.attemptAdvancedSinceReset = false;
+    }
+    this.caught = false;
     this.ballWasAbove = false;
     this.stableTicks = 0;
     this.stage = 0;

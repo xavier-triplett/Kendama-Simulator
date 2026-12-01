@@ -21,8 +21,10 @@ export function stallRim(kind: StallKind): Vector3 {
 export function stallSupported(physics: KendamaPhysics, kind: StallKind): boolean {
   if (!physics.touchingKen()) return false;
   const kenRotation = new Quaternion().copy(physics.ken.rotation());
-  const normal = (kind === 'handle' ? new Vector3(0, -1, 0)
-    : new Vector3(kind === 'big' ? -1 : 1, 0, 0)).applyQuaternion(kenRotation);
+  let normal: Vector3;
+  if (kind === 'handle') normal = new Vector3(0, -1, 0);
+  else normal = new Vector3(kind === 'big' ? -1 : 1, 0, 0);
+  normal.applyQuaternion(kenRotation);
   if (Math.abs(normal.y) > 0.65) return false;
   const point = stallRim(kind).applyQuaternion(kenRotation).add(physics.ken.translation())
     .sub(physics.ball.translation()).applyQuaternion(new Quaternion().copy(physics.ball.rotation()).invert());

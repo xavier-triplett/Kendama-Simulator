@@ -77,8 +77,8 @@ async function main() {
     const demoActive = demoTick >= 0;
     drillSelect.disabled = demoActive;
     demoButton.disabled = !practice.active || demoActive;
-    attempts.textContent = practice.active
-      ? `Attempt ${practice.attempts} · PB ${practice.personalBest ?? '—'}` : 'Free play';
+    if (practice.active) attempts.textContent = `Attempt ${practice.attempts} · PB ${practice.personalBest ?? '—'}`;
+    else attempts.textContent = 'Free play';
   };
   const resetPhysicsForPractice = () => physics.reset(practice.current.angle);
   const updateHud = () => {
@@ -123,6 +123,7 @@ async function main() {
     practice.ignoreMotion();
     scene.resetRope();
     updateHud();
+    updatePracticeHud();
     clearStatus();
   };
   const selectPractice = (id: string) => {
@@ -154,9 +155,9 @@ async function main() {
     if (drill.id === 'big' || drill.id === 'small' || drill.id === 'base') {
       cupDemo = new CupDemo(physics, drill.id);
     }
-    demoSequence = drill.id === 'around-the-world' ? new CupSequence(physics)
-      : stallStages !== undefined ? new StallSequence(physics, stallStages[0], stallStages[1])
-        : birdDemo ?? cupDemo;
+    if (drill.id === 'around-the-world') demoSequence = new CupSequence(physics);
+    else if (stallStages !== undefined) demoSequence = new StallSequence(physics, stallStages[0], stallStages[1]);
+    else demoSequence = birdDemo ?? cupDemo;
     demoName = drill.label;
     updateHud();
     updatePracticeHud();

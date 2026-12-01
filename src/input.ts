@@ -75,9 +75,23 @@ export class GripInput {
         this.constrainTarget();
       }
     });
-    element.addEventListener('pointerup', this.endPointer);
-    element.addEventListener('pointercancel', this.endPointer);
-    element.addEventListener('lostpointercapture', this.endPointer);
+    const releasePointer = (event: PointerEvent) => {
+      if (event.pointerId !== this.pointer) return;
+      if (this.draggingRotation && physics.spatial) {
+        this.motion.stopRotation('pitch');
+        this.motion.stopRotation('yaw');
+      } else if (this.tilting || this.draggingRotation) {
+        this.motion.stopRotation('roll');
+      } else {
+        this.motion.stopTranslation('x');
+        this.motion.stopTranslation('y');
+        this.motion.stopTranslation('z');
+      }
+      this.endPointer();
+    };
+    element.addEventListener('pointerup', releasePointer);
+    element.addEventListener('pointercancel', releasePointer);
+    element.addEventListener('lostpointercapture', releasePointer);
     window.addEventListener('blur', () => this.stop());
     element.addEventListener('wheel', event => {
       event.preventDefault();

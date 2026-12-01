@@ -35,37 +35,62 @@ export async function loadAuthenticModel(ballMaterial: THREE.MeshPhysicalMateria
     color: 0xc99a62, roughness: 0.48, clearcoat: 0.16, clearcoatRoughness: 0.5,
   });
   const progress = SOURCE_FILES.map(() => 0);
-  const report = () => onProgress(Math.floor(progress.reduce((sum, value) => sum + value, 0) / progress.length));
-  const loaded = await Promise.all(SOURCE_FILES.map(async (name, index) => {
-    try {
-      const geometry = await loader.loadAsync(`${import.meta.env?.BASE_URL ?? './'}models/authentic/${encodeURIComponent(name)}`,
-        event => {
-          if (event.lengthComputable) progress[index] = event.loaded / event.total * 100;
-          report();
-        });
-      progress[index] = 100;
-      report();
-      return { name, geometry };
-    } catch {
-      throw new Error(`Could not download the model file ${name}. Check your connection and reload to retry.`);
+  let failed = false;
+  const sources = new Set<THREE.BufferGeometry>();
+  const report = () => {
+    if (!failed) onProgress(Math.floor(progress.reduce((sum, value) => sum + value, 0) / progress.length));
+  };
+  try {
+    const loaded = await Promise.all(SOURCE_FILES.map(async (name, index) => {
+      try {
+        const geometry = await loader.loadAsync(`${import.meta.env?.BASE_URL ?? './'}models/authentic/${encodeURIComponent(name)}`,
+          event => {
+            if (event.lengthComputable) progress[index] = event.loaded / event.total * 100;
+            report();
+          });
+        if (failed) {
+          geometry.dispose();
+          throw new Error('Model loading was cancelled.');
+        }
+        sources.add(geometry);
+        progress[index] = 100;
+        report();
+        return { name, geometry };
+      } catch {
+        failed = true;
+        throw new Error(`Could not download the model file ${name}. Check your connection and reload to retry.`);
+      }
+    }));
+    for (const { name, geometry } of loaded) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      // Three's crease utility uses a fixed coordinate hash tolerance. Compute in
+      // original millimeters, before scaling to meters, to avoid centimeter-wide
+      // normal buckets and visible bands across these small objects.
+      const shadedSource = toCreasedNormals(geometry, Math.PI * 35 / 180);
+      try {
+        const parts = assemblePart(name, shadedSource);
+        for (const part of parts) {
+          const mesh = new THREE.Mesh(part.geometry, part.part === 'ken' ? wood : ballMaterial);
+          mesh.name = part.name;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          (part.part === 'ken' ? ken : tama).add(mesh);
+        }
+      } finally {
+        if (shadedSource !== geometry) shadedSource.dispose();
+      }
     }
-  }));
-  for (const { name, geometry } of loaded) {
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-    // Three's crease utility uses a fixed coordinate hash tolerance. Compute in
-    // original millimeters, before scaling to meters, to avoid centimeter-wide
-    // normal buckets and visible bands across these small objects.
-    const shadedSource = toCreasedNormals(geometry, Math.PI * 35 / 180);
-    for (const part of assemblePart(name, shadedSource)) {
-      const mesh = new THREE.Mesh(part.geometry,
-        part.part === 'ken' ? wood : ballMaterial);
-      mesh.name = part.name;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      (part.part === 'ken' ? ken : tama).add(mesh);
+    return { ken, tama };
+  } catch (error) {
+    failed = true;
+    for (const group of [ken, tama]) {
+      group.traverse(object => {
+        if (object instanceof THREE.Mesh) object.geometry.dispose();
+      });
     }
-    shadedSource.dispose();
-    geometry.dispose();
+    wood.dispose();
+    throw error;
+  } finally {
+    for (const geometry of sources) geometry.dispose();
   }
-  return { ken, tama };
 }

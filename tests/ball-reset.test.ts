@@ -10,6 +10,36 @@ import {
 
 const vector = (value: { x: number; y: number; z: number }) => new Vector3().copy(value);
 
+test('full and ball-only resets discard old ken contacts until physics refreshes them', async () => {
+  const physics = await createPhysics();
+  try {
+    for (const reset of [() => physics.reset(), () => physics.resetBall()]) {
+      physics.ball.setTranslation({ x: 0, y: 0.55, z: 0 }, true);
+      physics.ball.setRotation(new Quaternion(), true);
+      physics.ball.setLinvel({ x: 0, y: -0.1, z: 0 }, true);
+      physics.ball.setAngvel(new Vector3(), true);
+      for (let tick = 0; tick < 120; tick++) {
+        physics.step();
+        if (physics.touchingKen()) break;
+      }
+      assert.equal(physics.touchingKen(), true);
+      const contactPosition = physics.ball.translation();
+      const contactRotation = physics.ball.rotation();
+      reset();
+      assert.equal(physics.touchingKen(), false, 'A paused reset must not expose the previous contact.');
+      assert.equal(physics.lastStepHadKenContact, false);
+      physics.step();
+      assert.equal(physics.touchingKen(), false);
+      physics.ball.setTranslation(contactPosition, true);
+      physics.ball.setRotation(contactRotation, true);
+      physics.ball.setLinvel(new Vector3(), true);
+      physics.ball.setAngvel(new Vector3(), true);
+      physics.step();
+      assert.equal(physics.touchingKen(), true, 'Integration must refresh contact queries.');
+    }
+  } finally { physics.dispose(); }
+});
+
 function assertFreeBall(physics: KendamaPhysics) {
   assert.equal(physics.ball.isDynamic(), true);
   assert.equal(physics.world.impulseJoints.len(), 1, 'A reset must retain only the existing string joint.');

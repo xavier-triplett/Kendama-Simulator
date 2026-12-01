@@ -137,6 +137,7 @@ export class KendamaPhysics {
   lastSubsteps = 1;
   /** Includes impacts that begin and end between two public simulation ticks. */
   lastStepHadKenContact = false;
+  private contactsCurrent = false;
   private readonly contactEvents = new RAPIER.EventQueue(true);
   private readonly tamaContact: TamaContactModel;
   private readonly translationFrame: TranslationFrame;
@@ -309,8 +310,9 @@ export class KendamaPhysics {
       const sectors = solid ? 1 : 12;
       for (let sector = 0; sector < sectors; sector++) {
         const vertices: number[] = [];
-        const angles = solid ? Array.from({ length: 24 }, (_, n) => n * Math.PI / 12)
-          : [sector * Math.PI / 6, (sector + 1) * Math.PI / 6];
+        let angles: number[];
+        if (solid) angles = Array.from({ length: 24 }, (_, n) => n * Math.PI / 12);
+        else angles = [sector * Math.PI / 6, (sector + 1) * Math.PI / 6];
         for (const z of [low, high]) {
           for (const a of angles) {
             for (const r of solid ? [outer(z)] : [inner(z), outer(z)]) {
@@ -336,6 +338,7 @@ export class KendamaPhysics {
 
   /** Active physical contacts, including the analytic exterior and hollow bore. */
   touchingKen(): boolean {
+    if (!this.contactsCurrent) return false;
     for (const collider of this.ballColliders) {
       let touching = false;
       this.world.contactPairsWith(collider, other => {
@@ -389,6 +392,8 @@ export class KendamaPhysics {
   /** Stop the tama below the current grip without moving or rotating the ken. */
   resetBall() {
     this.lastStepHadKenContact = false;
+    // Rapier retains the old contact manifolds until its next integration step.
+    this.contactsCurrent = false;
     this.contactEvents.clear();
     this.perchTime = 0;
     this.rollingOff = false;
@@ -445,8 +450,10 @@ export class KendamaPhysics {
     const relativePosition = this.relativePosition.copy(this.previousBall).sub(this.previousKen);
     const relativeSweep = this.relativeSweep.copy(ballDisplacement).sub(kenDisplacement);
     const sweepLengthSquared = relativeSweep.lengthSq();
-    const nearestTime = sweepLengthSquared === 0 ? 0
-      : Math.max(0, Math.min(1, -relativePosition.dot(relativeSweep) / sweepLengthSquared));
+    let nearestTime = 0;
+    if (sweepLengthSquared !== 0) {
+      nearestTime = Math.max(0, Math.min(1, -relativePosition.dot(relativeSweep) / sweepLengthSquared));
+    }
     const nearbyKen = relativePosition.addScaledVector(relativeSweep, nearestTime).length()
       <= KEN_BOUNDING_RADIUS + BALL_RADIUS + gravityTravel + 0.003;
     const nearbyFloor = this.previousBall.y - BALL_RADIUS + Math.min(0, ballDisplacement.y) - gravityTravel
@@ -455,28 +462,32 @@ export class KendamaPhysics {
     // motion does not sweep the bore against the spike. Keep the same 2 mm
     // bound for relative translation and both bodies' angular surface motion.
     const translated = nearbyKen && this.translationFrame.canTranslate(STEP, this.target, rotation);
-    const contactTravel = nearbyKen || nearbyFloor
-      ? (translated ? this.scratch.copy(ballDisplacement).sub(kenDisplacement).length()
-        : ballDisplacement.length() + kenDisplacement.length())
-        + BALL_RADIUS * spin.length() * STEP + KEN_BOUNDING_RADIUS * kenTurn + gravityTravel
-      : 0;
+    let contactTravel = 0;
+    if (nearbyKen || nearbyFloor) {
+      if (translated) contactTravel = this.scratch.copy(ballDisplacement).sub(kenDisplacement).length();
+      else contactTravel = ballDisplacement.length() + kenDisplacement.length();
+      contactTravel = contactTravel + BALL_RADIUS * spin.length() * STEP + KEN_BOUNDING_RADIUS * kenTurn + gravityTravel;
+    }
 
     const ballArm = this.ballArm.copy(this.ropeAnchor).applyQuaternion(this.previousBallRotation);
     const kenAnchor = this.kenAnchor.copy(this.ropeKen).applyQuaternion(this.previousKenRotation).add(this.previousKen);
     const nextKenAnchor = this.nextKenAnchor.copy(this.ropeKen).applyQuaternion(rotation).add(this.target);
     const attachmentSpeed = this.scratch.copy(spin).cross(ballArm).length();
     const spinSpeed = spin.length();
-    const attachmentArc = spinSpeed === 0 ? 0
-      : 2 * attachmentSpeed / spinSpeed * Math.sin(Math.min(Math.PI, spinSpeed * STEP) / 2);
+    let attachmentArc = 0;
+    if (spinSpeed !== 0) {
+      attachmentArc = 2 * attachmentSpeed / spinSpeed * Math.sin(Math.min(Math.PI, spinSpeed * STEP) / 2);
+    }
     const anchorDistance = this.scratch.copy(ballArm).add(this.previousBall).distanceTo(kenAnchor);
     const possibleStretch = ballDisplacement.length() + attachmentArc
       + kenDisplacement.length() + this.ropeKen.length() * kenTurn + gravityTravel;
     // Refine relative attachment motion when tension is possible. Shared
     // translation and spin around the attachment itself do not stretch a string.
     // Guaranteed slack flight has no joint response requiring extra intervals.
-    const ropeTravel = anchorDistance + possibleStretch >= this.ropeFree
-      ? ballDisplacement.sub(nextKenAnchor.sub(kenAnchor)).length() + attachmentSpeed * STEP + gravityTravel
-      : 0;
+    let ropeTravel = 0;
+    if (anchorDistance + possibleStretch >= this.ropeFree) {
+      ropeTravel = ballDisplacement.sub(nextKenAnchor.sub(kenAnchor)).length() + attachmentSpeed * STEP + gravityTravel;
+    }
     return Math.max(1, Math.min(MAX_PHYSICS_SUBSTEPS,
       Math.ceil(Math.max(contactTravel, ropeTravel) / MAX_SURFACE_TRAVEL)));
   }
@@ -503,6 +514,7 @@ export class KendamaPhysics {
       if (this.rollingOff) for (const collider of this.ballColliders) collider.setSolverGroups(ROLLING_OFF_SOLVER_GROUPS);
       this.applyAirDrag(dt);
       this.translationFrame.step(this.contactEvents);
+      this.contactsCurrent = true;
       this.contactEvents.drainContactForceEvents(event => {
         if (event.totalForceMagnitude() <= 0) return;
         const a = this.world.getCollider(event.collider1()).parent()?.handle;
@@ -718,8 +730,7 @@ export class KendamaPhysics {
     // Rapier's rope is a distance limit on its linear X axis (raw axis 0); the
     // typed wrapper exposes no setter, so change it through its joint set.
     const linearX = 0;
-    (this.world.impulseJoints as unknown as { raw: { jointSetLimits(handle: number, axis: number, min: number, max: number): void } })
-      .raw.jointSetLimits(this.rope.handle, linearX, 0, free * PHYSICS_UNITS_PER_METER);
+    this.world.impulseJoints.raw.jointSetLimits(this.rope.handle, linearX, 0, free * PHYSICS_UNITS_PER_METER);
   }
 
   private limitRope() {

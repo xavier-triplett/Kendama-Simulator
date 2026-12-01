@@ -622,14 +622,15 @@ const moves = named.length > 0 ? named : MOVES;
 mkdirSync(shots, { recursive: true });
 let url = option('url');
 let server: Awaited<ReturnType<typeof createServer>> | undefined;
-if (!url) {
-  server = await createServer({ root: resolve(import.meta.dirname, '..'), logLevel: 'silent', server: { host: '127.0.0.1' } });
-  await server.listen();
-  url = server.resolvedUrls?.local[0];
-}
-if (!url) throw new Error('The app could not be served.');
-const hand = await AppHand.open(url);
+let hand: AppHand | undefined;
 try {
+  if (!url) {
+    server = await createServer({ root: resolve(import.meta.dirname, '..'), logLevel: 'silent', server: { host: '127.0.0.1' } });
+    await server.listen();
+    url = server.resolvedUrls?.local[0];
+  }
+  if (!url) throw new Error('The app could not be served.');
+  hand = await AppHand.open(url);
   const first = await hand.snapshot();
   await sleep(1000);
   const second = await hand.snapshot();
@@ -673,7 +674,8 @@ try {
       'simulated seconds per second');
   }
   report({ checks: session.checks, failed: session.failed });
+  if (session.failed > 0) process.exitCode = 1;
 } finally {
-  await hand.close();
-  await server?.close();
+  try { await hand?.close(); }
+  finally { await server?.close(); }
 }

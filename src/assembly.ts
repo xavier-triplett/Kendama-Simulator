@@ -87,9 +87,12 @@ export function assemblePart(name: string, geometry: THREE.BufferGeometry): Asse
         split.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
         split.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
         // Both halves share the same z=0 mating circle. Keep that seam exact.
-        const g = top
-          ? transform(split, [1, 0, 0, 0, 0, 1, 0, -1, 0], [-94.5687255859375, -TAMA_SEAM_TO_CENTER_MM, 103.2985])
-          : transform(split, [1, 0, 0, 0, 0, -1, 0, 1, 0], [-157.89295959472656, -TAMA_SEAM_TO_CENTER_MM, -109.162762]);
+        let g: THREE.BufferGeometry;
+        if (top) {
+          g = transform(split, [1, 0, 0, 0, 0, 1, 0, -1, 0], [-94.5687255859375, -TAMA_SEAM_TO_CENTER_MM, 103.2985]);
+        } else {
+          g = transform(split, [1, 0, 0, 0, 0, -1, 0, 1, 0], [-157.89295959472656, -TAMA_SEAM_TO_CENTER_MM, -109.162762]);
+        }
         split.dispose();
         parts.push({ part: 'tama', name: top ? 'Tama upper shell' : 'Tama lower shell and hole', geometry: g });
       }

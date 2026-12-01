@@ -38,8 +38,9 @@ export class StallSequence {
     if (this.finished || this.failed) return;
     if (this.tick === STAGE_TICKS) {
       this.transfer?.advance();
-      const supported = this.stage < 3 ? stallSupported(this.physics, STALL_KINDS[this.stage])
-        : this.transfer?.ready;
+      let supported: boolean | undefined;
+      if (this.stage < 3) supported = stallSupported(this.physics, STALL_KINDS[this.stage]);
+      else supported = this.transfer?.ready;
       const still = new Vector3().copy(this.physics.ball.linvel()).length() < 0.05;
       if (!supported || !still || (this.stage > 0 && !this.transfer?.ready)) {
         this.failed = true;
@@ -49,9 +50,9 @@ export class StallSequence {
       if (this.stage === this.finalStage) { this.finished = true; return; }
       this.stage++;
       this.tick = 0;
-      this.transfer = this.stage === 1 ? new SmallBirdTransfer(this.physics, this.grip)
-        : this.stage === 2 ? new HandleStallTransfer(this.physics, this.grip)
-          : new HandleSpikeTransfer(this.physics, this.grip);
+      if (this.stage === 1) this.transfer = new SmallBirdTransfer(this.physics, this.grip);
+      else if (this.stage === 2) this.transfer = new HandleStallTransfer(this.physics, this.grip);
+      else this.transfer = new HandleSpikeTransfer(this.physics, this.grip);
     }
     if (this.stage === 0) {
       commandBirdLaunch(this.tick, this.physics, this.grip);

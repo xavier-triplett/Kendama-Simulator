@@ -90,6 +90,33 @@ test('a successful catch records a PB and the next reset starts at attempt one',
   } finally { physics.dispose(); }
 });
 
+test('restoring a hanging start clears completed practice without discarding personal bests', async () => {
+  const physics = await createPhysics();
+  const practice = new PracticeSession();
+  try {
+    practice.select('big');
+    practice.retry();
+    practice.ignoreMotion();
+    assert.equal(practice.attempts, 2, 'An unfinished attempt count must be preserved.');
+    practice.retry();
+    physics.reset(-Math.PI / 2);
+    const demo = new CupDemo(physics, 'big');
+    while (!demo.finished && !demo.failed) {
+      demo.advance();
+      physics.step();
+    }
+    assert.equal(demo.finished, true);
+    for (let tick = 0; tick < 24; tick++) practice.observe(physics);
+    assert.equal(practice.personalBest, 3);
+    practice.ignoreMotion();
+    assert.equal(practice.attempts, 1);
+    assert.equal(practice.personalBest, 3);
+    assert.doesNotMatch(practice.status(), /caught/);
+    for (let tick = 0; tick < 24; tick++) practice.observe(physics);
+    assert.equal(practice.personalBest, 1, 'The next catch must be scored after restoring practice.');
+  } finally { physics.dispose(); }
+});
+
 test('each drill has a stable reset presentation', () => {
   const practice = new PracticeSession();
   const angles = new Map<PracticeDrillId, number>([
