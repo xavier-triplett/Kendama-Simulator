@@ -8,6 +8,8 @@ export type RevolvedSolid = {
   profile: number[][];
   /** The last station is an open face, such as a cup mouth, that a string lies straight across. */
   openEnd?: boolean;
+  /** Local clearance at the drilled exit, measured from the string anchor. */
+  holeClearance?: number;
 };
 
 // Stretches are examined coarsely, then finely wherever they pass close to
@@ -177,6 +179,9 @@ export class StringPath {
         outAxis = 1;
         outSide = 0;
       }
+      // The measured hole sits just inside the turned profile. Allow
+      // the cord to emerge there, then bear against the whole crosspiece.
+      if (solid.holeClearance) depth = Math.min(depth, this.hole.distanceTo(point) - solid.holeClearance);
       if (depth <= deepest) continue;
       deepest = depth;
       this.surfaceRadius = wood + clearance;

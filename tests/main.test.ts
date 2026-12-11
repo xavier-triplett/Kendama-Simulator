@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { Vector3, Quaternion } from 'three';
+import { createPhysics, MAX_SWING_DAMPING } from '../src/physics';
 import { PracticeSession, PRACTICE_DRILLS } from '../src/practice';
 
 const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
@@ -22,7 +23,8 @@ class Element extends EventTarget {
   focus() {}
 }
 
-async function fixture(options: { physicsError?: boolean; sceneError?: boolean; sequenceFails?: boolean; physicsGate?: Promise<void> } = {}) {
+async function fixture(options: { search?: string; onStep?: () => void; physicsError?: boolean; sceneError?: boolean;
+  sequenceFails?: boolean; physicsGate?: Promise<void> } = {}) {
   const elements = new Map(['app', 'status', 'mode', 'pace', 'sound', 'drill', 'demo', 'attempts']
     .map(id => [id, new Element()]));
   const document = Object.assign(new EventTarget(), {
@@ -34,11 +36,12 @@ async function fixture(options: { physicsError?: boolean; sceneError?: boolean; 
   let support = false, supportChecks = 0, demoRuns = 0;
   const start = new Vector3(0, 0.45 + 0.9144, 0);
   const physics = {
+    swingDamping: undefined as number | undefined,
     spatial: true, target: start.clone(), targetAngle: 0, targetPitch: 0, targetYaw: 0,
     resetHeight: start.y, lastSubsteps: 1, lastStepHadKenContact: false,
     setSpatialMode(value: boolean) { this.spatial = value; },
     reset(angle = 0) { resets++; this.target.copy(start); this.targetAngle = angle; },
-    step() { steps++; now += tickCost; }, dispose() {}, ropeDistance: () => 0.4,
+    step() { steps++; options.onStep?.(); now += tickCost; }, dispose() {}, ropeDistance: () => 0.4,
     touchingKen: () => false, stringPath: { clear() {} },
     ken: { translation: () => start },
     ball: { translation: () => new Vector3(0, start.y - 0.4, 0), linvel: () => new Vector3() },
@@ -47,8 +50,12 @@ async function fixture(options: { physicsError?: boolean; sceneError?: boolean; 
   };
   const canvas = new Element();
   const scene = { contextLost: false, renderer: { domElement: canvas }, onResize: () => {},
-    resize() { this.onResize(); }, resetRope() {}, pointerToWorld: () => new Vector3(),
-    render() { renders++; }, setBallColor() {}, setStringObstacle() {}, dispose() {},
+    zoomSteps: [] as number[], adjustZoom(step: number) { this.zoomSteps.push(step); },
+    resize() { this.onResize(); }, resetCamera() {}, pointerToWorld: () => new Vector3(),
+    render(_physics: unknown, alpha: number) {
+      assert.ok(alpha >= 0 && alpha <= 1, 'The renderer can only sample the current tick.');
+      renders++;
+    }, setBallColor() {}, dispose() {},
   };
   const input = { enabled: true, sync() {}, stop() {},
     setEnabled(value: boolean) { this.enabled = value; }, step() {}, orientTo() {}, resize() { resizedInput++; },
@@ -61,8 +68,13 @@ async function fixture(options: { physicsError?: boolean; sceneError?: boolean; 
   runInNewContext(executable, {
     document, window, HTMLElement: Element, Error, console: { error() {} }, performance: { now: () => now },
     requestAnimationFrame: (callback: (now: number) => void) => frames.push(callback),
-    location: { search: '' }, URLSearchParams, STEP: 1 / 120,
-    createPhysics: async () => { await options.physicsGate; if (options.physicsError) throw new Error('WASM init failed'); return physics; },
+    location: { search: options.search ?? '' }, URLSearchParams, MAX_SWING_DAMPING, STEP: 1 / 120,
+    createPhysics: async (_height: number, damping?: number) => {
+      await options.physicsGate;
+      if (options.physicsError) throw new Error('WASM init failed');
+      physics.swingDamping = damping;
+      return physics;
+    },
     KendamaScene: { create: async (_app: Element, progress: (percent: number) => void) => {
       progress(50); if (options.sceneError) throw new Error('Could not download the model file tama.stl.'); return scene;
     } },
@@ -91,12 +103,60 @@ async function fixture(options: { physicsError?: boolean; sceneError?: boolean; 
   };
 }
 
-test('main loop discards overloaded backlog after a complete physics tick', async () => {
+test('calibration links accept fitted damping and ignore malformed or out-of-range values', async () => {
+  for (const value of ['0', '0.041', '', 'abc', '-0.01', '1']) {
+    const f = await fixture({ search: '?swingDamping=' + value });
+    assert.ok(f.ready());
+    assert.equal(f.physics.swingDamping, value === '0' || value === '0.041' ? Number(value) : undefined);
+  }
+});
+
+test('zoom shortcuts work without resetting the throw', async () => {
   const f = await fixture();
+  const resets = f.stats().resets;
+  for (const key of ['Equal', 'Minus', 'Digit0', 'NumpadAdd', 'NumpadSubtract', 'Numpad0']) {
+    assert.ok(f.key(key));
+  }
+  assert.deepEqual(f.scene.zoomSteps, [1, -1, 0, 1, -1, 0]);
+  assert.equal(f.stats().resets, resets);
+});
+
+test('a first animation timestamp just before setup still draws a valid pose', async () => {
+  const f = await fixture();
+  f.frame(-2);
+  assert.equal(f.stats().renders, 1);
+  assert.equal(f.stats().steps, 0);
+});
+
+test('an expensive contact can defer one tick without losing simulation time', async () => {
+  const f = await fixture();
+  f.setTickCost(14);
+  f.frame(17);
+  assert.equal(f.stats().steps, 1);
+  f.setTickCost(1);
+  // The fixture clock has already advanced 14 ms during the collision.
+  f.frame(3);
+  assert.equal(f.stats().steps, 4, '34 ms of real time must advance four 120 Hz ticks.');
+  assert.equal(f.stats().renders, 2);
+});
+
+test('a 30 Hz display can process four ordinary contact ticks before drawing', async () => {
+  const f = await fixture();
+  f.setTickCost(4);
+  f.frame(34);
+  assert.equal(f.stats().steps, 4);
+});
+
+test('main loop discards overloaded backlog after a complete physics tick', async t => {
+  const simulation = await createPhysics();
+  t.after(() => simulation.dispose());
+  const cord = t.mock.method(simulation.cord, 'advance');
+  const f = await fixture({ onStep: () => simulation.step() });
   f.setTickCost(40);
   f.frame();
   assert.equal(f.stats().steps, 1);
   assert.equal(f.stats().renders, 1);
+  assert.equal(cord.mock.callCount(), 1, 'Discarded time must not advance the loose string.');
   f.setTickCost(0);
   f.frame(0);
   assert.ok(f.stats().steps <= 6, 'The next frame must not inherit the unprocessed 100 ms backlog.');

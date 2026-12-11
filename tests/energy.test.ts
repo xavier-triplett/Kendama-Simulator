@@ -1,20 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import cupPath from './cup-catch-path.json';
-import { hasKenContact } from './contact-helpers';
+import { hasKenContact, mechanicalEnergy } from './contact-helpers';
 import { Quaternion, Vector3 } from 'three';
 import { GripMotion } from '../src/grip-motion';
-import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics, type KendamaPhysics } from '../src/physics';
-
-function mechanicalEnergy(physics: KendamaPhysics) {
-  const mass = physics.ball.mass();
-  const velocity = physics.ball.linvel();
-  // The centered sphere approximation has isotropic inertia.
-  const inertia = physics.ball.principalInertia().z;
-  return mass * 9.81 * physics.ball.translation().y
-    + 0.5 * mass * new Vector3().copy(velocity).lengthSq()
-    + 0.5 * inertia * new Vector3().copy(physics.ball.angvel()).lengthSq();
-}
+import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics } from '../src/physics';
 
 for (const spatial of [false, true]) {
   test(`a light hand shake leaves a slowly decaying loaded swing in ${spatial ? '3D' : 'plane'} mode`, async () => {

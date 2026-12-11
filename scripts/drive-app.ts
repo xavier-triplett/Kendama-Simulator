@@ -293,15 +293,16 @@ async function toss(hand: AppHand, spatial: boolean): Promise<boolean> {
   let caughtAt = -1, slackest = 0;
   for (let index = 1; index < states.length && caughtAt < 0; index++) {
     const now = states[index - 1], next = states[index];
-    if (now.touchingKen || now.stringLength >= TAUT_LENGTH) {
+    if (now.touchingKen || now.stringLength >= CARRYING_LENGTH) {
       slackest = 0;
       continue;
     }
     slackest = Math.max(slackest, slackOf(now));
-    const elapsed = secondsBetween(now, next);
     const handAtRest = vector(next.ken).distanceTo(vector(now.ken)) < 0.0005;
     const closing = drawingAway(now);
-    const cameTaut = next.stringLength >= TAUT_LENGTH || slackOf(now) <= closing * elapsed + GRAVITY * elapsed ** 2 / 2;
+    // A forecast can precede the impulse when a bend slides or lifts.
+    // Require an observed full-length sample, as in the whirl check.
+    const cameTaut = next.stringLength >= CARRYING_LENGTH;
     if (handAtRest && slackest > 0.1 && closing > 0.5 && cameTaut && !next.touchingKen) caughtAt = index;
   }
   if (caughtAt < 0) {
@@ -366,7 +367,16 @@ async function toss(hand: AppHand, spatial: boolean): Promise<boolean> {
   const untilTaut = Math.min(elapsed, (ROPE_LENGTH - before.stringLength) / Math.max(closing.dot(reaching), 1e-6));
   const tautAt = falling.place.clone().addScaledVector(closing, untilTaut);
   tautAt.y -= GRAVITY * untilTaut ** 2 / 2;
-  const alongString = tautAt.sub(leaves).normalize();
+  // The rope can leave the wood several centimeters behind the practice
+  // plane. The plane constraint reacts to the depth component of tension.
+  // Predict the measurable impulse and torque in the free axes only.
+  const alongString = tautAt.sub(leaves);
+  if (!spatial) {
+    alongString.z = 0;
+    verify(`${name}: the plane absorbs the depth component of tension`,
+      Math.abs(after.ballVelocity.z - before.ballVelocity.z), 0, 1e-6, 'm/s');
+  }
+  alongString.normalize();
   const outwardBefore = closing.dot(alongString);
   const outwardAfter = stringEnd(after).velocity.sub(kenVelocity).dot(alongString);
   // The string can only pull along itself, so whatever else changed in the

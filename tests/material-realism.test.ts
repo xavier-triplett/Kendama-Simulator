@@ -18,7 +18,7 @@ for (const degrees of [20, 45]) {
       const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), degrees * Math.PI / 180);
       const arm = new Vector3().copy(physics.ball.translation()).sub(anchor);
       physics.ball.setTranslation(arm.applyQuaternion(rotation).add(anchor), true);
-      physics.ball.setRotation(rotation.multiply(physics.ball.rotation()), true);
+      physics.ball.setRotation(rotation.multiply(new Quaternion().copy(physics.ball.rotation())), true);
       let previousAngle = 0, previousSlope = 0;
       const peaks: number[] = [];
       for (let tick = 0; tick < 1800; tick++) {

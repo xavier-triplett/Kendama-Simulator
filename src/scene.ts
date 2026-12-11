@@ -1,15 +1,9 @@
 import * as THREE from 'three';
 import { loadAuthenticModel } from './authentic-model';
-import { KEN_ANCHOR, BALL_ANCHOR, ROPE_LENGTH, BALL_RADIUS, FLOOR_SIZE, FLOOR_Y } from './physics';
-import { RopeVisual, type KenContact } from './rope-visual';
+import { FLOOR_SIZE, FLOOR_Y, type KendamaPhysics } from './physics';
+import { GripCamera, PLAY_ZOOM } from './grip-camera';
+import { CORD_RADIUS, ROPE_RINGS } from './rope-visual';
 
-type Position = { x: number; y: number; z: number };
-type Rotation = Position & { w: number };
-const ROPE_SEGMENTS = 24;
-// A slack string hangs in curves, so each link of its chain is drawn as several
-// rings of a smooth curve through the chain's points.
-const ROPE_RINGS_PER_LINK = 4;
-const ROPE_RINGS = ROPE_SEGMENTS * ROPE_RINGS_PER_LINK + 1;
 const ROPE_SIDES = 5;
 
 /** Rendering owns no gameplay state: all transforms come from the physics world. */
@@ -17,25 +11,7 @@ export class KendamaScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera: THREE.PerspectiveCamera;
   private readonly scene = new THREE.Scene();
-  private readonly cameraTarget = new THREE.Vector3(0, 0.28, 0);
-  private readonly cameraDirection = new THREE.Vector3(0, 0.95, 1.45).normalize();
-  private readonly cameraUp = new THREE.Vector3(0, 1.45, -0.95).normalize();
-  private readonly kenBounds: THREE.Vector3[] = [];
-  private readonly framePoints = Array.from({ length: 16 }, () => new THREE.Vector3());
-  private readonly desiredCameraTarget = new THREE.Vector3();
-  private readonly cameraOffset = new THREE.Vector3();
-  private cameraDistance = 1.05;
-  private frameTop = 1;
-  private frameBottom = 1;
-  private cameraFramed = false;
-  private cameraPointer: number | null = null;
-  private readonly holdCamera = (event: PointerEvent) => {
-    if (this.cameraPointer === null) this.cameraPointer = event.pointerId;
-  };
-  private readonly releaseCamera = (event: PointerEvent) => {
-    if (event.pointerId === this.cameraPointer) this.cameraPointer = null;
-  };
-  private readonly releaseCameraOnBlur = () => { this.cameraPointer = null; };
+  private readonly view = new GripCamera(PLAY_ZOOM);
   private readonly ken = new THREE.Group();
   private readonly ball = new THREE.Group();
   private readonly keyLight = new THREE.DirectionalLight(0xfff3e2, 3.0);
@@ -43,21 +19,14 @@ export class KendamaScene {
   private readonly inputPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   private readonly ropeGeometry = new THREE.BufferGeometry();
   private readonly ropePositions = new Float32Array(ROPE_RINGS * ROPE_SIDES * 3);
-  private readonly rope = new RopeVisual(ROPE_LENGTH);
-  private readonly ropeCurve = new THREE.CatmullRomCurve3(this.rope.points, false, 'centripetal');
   private readonly ropeCourse = Array.from({ length: ROPE_RINGS }, () => new THREE.Vector3());
   private readonly ballMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xc42d28, roughness: 0.32, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.26,
   });
-  private readonly anchorKen = new THREE.Vector3();
-  private readonly anchorBall = new THREE.Vector3();
   private readonly tangent = new THREE.Vector3();
   private readonly normal = new THREE.Vector3();
   private readonly binormal = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 0, 1);
-  private readonly kenInverse = new THREE.Quaternion();
-  // Set once the physics can say where the ken's wood is; the string is drawn straight until then.
-  private kenContact: KenContact | undefined;
   contextLost = false;
   onResize: () => void = () => undefined;
   private resolutionQuery: MediaQueryList | null = null;
@@ -91,13 +60,6 @@ export class KendamaScene {
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.addEventListener('webglcontextlost', this.contextLostHandler);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.contextRestoredHandler);
-    // Keep the projection fixed from the first pointer sample through release.
-    container.addEventListener('gotpointercapture', this.holdCamera);
-    container.addEventListener('lostpointercapture', this.releaseCamera);
-    window.addEventListener('pointerup', this.releaseCamera);
-    window.addEventListener('pointercancel', this.releaseCamera);
-    window.addEventListener('blur', this.releaseCameraOnBlur);
-
     this.scene.background = new THREE.Color(0xbfc3c7);
     this.scene.fog = new THREE.Fog(0xbfc3c7, 3.6, 8);
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.01, 20);
@@ -163,12 +125,6 @@ export class KendamaScene {
       const model = await loadAuthenticModel(scene.ballMaterial, onProgress);
       scene.ken.add(model.ken);
       scene.ball.add(model.tama);
-      const bounds = new THREE.Box3().setFromObject(model.ken);
-      for (const x of [bounds.min.x, bounds.max.x]) {
-        for (const y of [bounds.min.y, bounds.max.y]) {
-          for (const z of [bounds.min.z, bounds.max.z]) scene.kenBounds.push(new THREE.Vector3(x, y, z));
-        }
-      }
       return scene;
     } catch (error) {
       scene.dispose();
@@ -193,53 +149,31 @@ export class KendamaScene {
     this.scene.add(rope);
   }
 
-  resetRope(): void {
-    this.rope.reset();
-    this.cameraPointer = null;
-    this.cameraFramed = false;
+  resetCamera(): void {
+    this.view.reset();
   }
 
   setBallColor(color: string | number): void { this.ballMaterial.color.set(color); }
 
-  /** Keep the drawn string off the ken. `clearWood` moves a point, given in the ken's frame, out of its wood. */
-  setStringObstacle(clearWood: (point: THREE.Vector3) => void): void {
-    this.kenContact = {
-      bends: [],
-      loaded: false,
-      clear: point => {
-        point.sub(this.ken.position).applyQuaternion(this.kenInverse);
-        clearWood(point);
-        point.applyQuaternion(this.ken.quaternion).add(this.ken.position);
-      },
-    };
-  }
-
-  private updateRope(deltaSeconds: number): void {
-    this.anchorKen.copy(KEN_ANCHOR).applyQuaternion(this.ken.quaternion).add(this.ken.position);
-    this.anchorBall.copy(BALL_ANCHOR).applyQuaternion(this.ball.quaternion).add(this.ball.position);
-    this.kenInverse.copy(this.ken.quaternion).invert();
-    const chain = this.rope.update(this.anchorKen, this.anchorBall, deltaSeconds, this.ball.position, BALL_RADIUS,
-      this.kenContact);
+  private updateRope() {
     const ropePoints = this.ropeCourse;
-    for (let ring = 0; ring < ROPE_RINGS; ring++) {
-      // A string at full stretch turns sharply where it bends over wood, so it
-      // is drawn link by link. A slack one is drawn as a curve through the chain.
-      if (this.rope.atFullStretch) {
-        const link = Math.min(ROPE_SEGMENTS - 1, Math.floor(ring / ROPE_RINGS_PER_LINK));
-        ropePoints[ring].lerpVectors(chain[link], chain[link + 1], ring / ROPE_RINGS_PER_LINK - link);
-      } else {
-        this.ropeCurve.getPoint(ring / (ROPE_RINGS - 1), ropePoints[ring]);
-      }
-    }
     for (let i = 0; i < ROPE_RINGS; i++) {
       this.tangent.subVectors(ropePoints[Math.min(i + 1, ROPE_RINGS - 1)], ropePoints[Math.max(i - 1, 0)]).normalize();
-      this.normal.crossVectors(this.tangent, this.up).normalize();
-      if (this.normal.lengthSq() < 0.01) this.normal.set(1, 0, 0);
+      // Transport the cross section along the tube so passing through the
+      // reference axis cannot flip adjacent rings and pinch the string.
+      if (i === 0) this.normal.crossVectors(this.tangent, this.up);
+      else this.normal.addScaledVector(this.tangent, -this.normal.dot(this.tangent));
+      if (this.normal.lengthSq() < 1e-8) {
+        this.normal.set(1, 0, 0);
+        if (Math.abs(this.tangent.x) > 0.9) this.normal.set(0, 1, 0);
+        this.normal.cross(this.tangent);
+      }
+      this.normal.normalize();
       this.binormal.crossVectors(this.tangent, this.normal).normalize();
       for (let j = 0; j < ROPE_SIDES; j++) {
         const angle = j / ROPE_SIDES * Math.PI * 2;
-        const n = Math.cos(angle) * 0.00075;
-        const bn = Math.sin(angle) * 0.00075;
+        const n = Math.cos(angle) * CORD_RADIUS;
+        const bn = Math.sin(angle) * CORD_RADIUS;
         const offset = (i * ROPE_SIDES + j) * 3;
         this.ropePositions[offset] = ropePoints[i].x + this.normal.x * n + this.binormal.x * bn;
         this.ropePositions[offset + 1] = ropePoints[i].y + this.normal.y * n + this.binormal.y * bn;
@@ -250,84 +184,17 @@ export class KendamaScene {
     this.ropeGeometry.computeVertexNormals();
   }
 
-  private frameCamera(deltaSeconds: number): void {
-    if (this.cameraPointer !== null || this.kenBounds.length !== 8) return;
-    for (let i = 0; i < 8; i++) {
-      this.framePoints[i].copy(this.kenBounds[i]).applyQuaternion(this.ken.quaternion).add(this.ken.position);
-      // A sphere's framing must not wobble as its orientation changes.
-      this.framePoints[i + 8].set(i & 4 ? BALL_RADIUS : -BALL_RADIUS,
-        i & 2 ? BALL_RADIUS : -BALL_RADIUS, i & 1 ? BALL_RADIUS : -BALL_RADIUS).add(this.ball.position);
-    }
-    const count = this.framePoints.length + this.rope.points.length;
-    const pointAt = (index: number) => index < this.framePoints.length
-      ? this.framePoints[index] : this.rope.points[index - this.framePoints.length];
-    const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
-    const tangent = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    // A dead zone lets the hand move against a stable background. Once it
-    // leaves that region, the camera follows only the excess distance.
-    const focus = this.desiredCameraTarget.copy(this.ken.position).addScaledVector(this.cameraUp, -0.12);
-    if (!this.cameraFramed) this.cameraTarget.copy(focus);
-    else {
-      const halfHeight = this.cameraDistance * tangent;
-      const horizontalLimit = halfHeight * this.camera.aspect * 0.22;
-      const verticalLimit = halfHeight * 0.18;
-      const depthLimit = 0.1;
-      this.cameraOffset.copy(focus).sub(this.cameraTarget);
-      const horizontal = this.cameraOffset.x;
-      const vertical = this.cameraOffset.dot(this.cameraUp);
-      const depth = this.cameraOffset.dot(this.cameraDirection);
-      this.desiredCameraTarget.copy(this.cameraTarget);
-      if (Math.abs(horizontal) > horizontalLimit) {
-        this.desiredCameraTarget.x += horizontal - Math.sign(horizontal) * horizontalLimit;
-      }
-      if (Math.abs(vertical) > verticalLimit) {
-        this.desiredCameraTarget.addScaledVector(this.cameraUp,
-          vertical - Math.sign(vertical) * verticalLimit);
-      }
-      if (Math.abs(depth) > depthLimit) {
-        this.desiredCameraTarget.addScaledVector(this.cameraDirection, depth - Math.sign(depth) * depthLimit);
-      }
-      this.cameraTarget.lerp(this.desiredCameraTarget, 1 - Math.exp(-3 * dt));
-    }
-
-    let distance = Math.max(0.68 / (2 * tangent), 0.24 / (2 * tangent * this.camera.aspect));
-    const centerY = this.cameraTarget.dot(this.cameraUp);
-    const centerDepth = this.cameraTarget.dot(this.cameraDirection);
-    // Include the entire toy around the ken-led center. The extra margin
-    // gives the smooth outward zoom time to respond to a toss.
-    for (let i = 0; i < count; i++) {
-      const point = pointAt(i);
-      const depth = point.dot(this.cameraDirection) - centerDepth;
-      const y = point.dot(this.cameraUp) - centerY;
-      const verticalRoom = y >= 0 ? this.frameTop : this.frameBottom;
-      distance = Math.max(distance,
-        depth + (Math.abs(y) + 0.075) / (tangent * verticalRoom),
-        depth + (Math.abs(point.x - this.cameraTarget.x) + 0.075) / (tangent * this.camera.aspect));
-    }
-    // Reframe after resets and resizes, then keep a constant visual scale
-    // throughout the trick so identical pointer deltas remain predictable.
-    if (!this.cameraFramed) this.cameraDistance = distance;
-    this.cameraFramed = true;
-    this.positionCamera();
-  }
-
-  private positionCamera(): void {
-    this.camera.position.copy(this.cameraDirection).multiplyScalar(this.cameraDistance).add(this.cameraTarget);
-    this.camera.lookAt(this.cameraTarget);
-    this.camera.updateMatrixWorld();
+  adjustZoom(step: number): void {
+    this.view.adjustZoom(this.camera, step);
+    this.view.follow(this.camera, this.ken.position, 0);
+    this.onResize();
   }
 
   resize(): void {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    this.camera.aspect = width / height;
-    // Leave the header and compact controls clear on narrow screens.
-    this.frameTop = width < 600 ? Math.max(0.2, 1 - 2 * 145 / height) : 1;
-    this.frameBottom = width < 600 ? Math.max(0.2, 1 - 2 * 130 / height) : 1;
-    this.camera.updateProjectionMatrix();
-    this.cameraFramed = false;
-    this.positionCamera();
+    this.view.resize(this.camera, width, height);
     this.renderer.setSize(width, height, false);
     this.onResize();
   }
@@ -342,13 +209,11 @@ export class KendamaScene {
     return this.raycaster.ray.intersectPlane(this.inputPlane, result) ?? result;
   }
 
-  render(kenPosition: Position, kenRotation: Rotation, ballPosition: Position, ballRotation: Rotation, deltaSeconds = 1 / 60,
-    stringBends: readonly THREE.Vector3[] = [], stringLoaded = false): void {
+  render(physics: KendamaPhysics, alpha: number, deltaSeconds: number): void {
     if (this.contextLost) return;
-    if (this.kenContact) {
-      this.kenContact.bends = stringBends;
-      this.kenContact.loaded = stringLoaded;
-    }
+    const pose = physics.sample(alpha);
+    const { kenPosition, kenRotation, ballPosition, ballRotation } = pose;
+    physics.cord.sample(physics, pose, alpha, this.ropeCourse);
     this.ken.position.copy(kenPosition);
     this.ken.quaternion.copy(kenRotation);
     this.ball.position.copy(ballPosition);
@@ -356,8 +221,8 @@ export class KendamaScene {
     // Keep the shadow volume with the toy as the player travels across the floor.
     this.keyLight.position.set(kenPosition.x - 1.6, kenPosition.y + 3.05, kenPosition.z + 1.8);
     this.keyLight.target.position.set(kenPosition.x, kenPosition.y - 0.2, kenPosition.z);
-    this.updateRope(deltaSeconds);
-    this.frameCamera(deltaSeconds);
+    this.updateRope();
+    this.view.follow(this.camera, this.ken.position, deltaSeconds);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -365,11 +230,6 @@ export class KendamaScene {
     this.resolutionQuery?.removeEventListener('change', this.resolutionChanged);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
-    this.container.removeEventListener('gotpointercapture', this.holdCamera);
-    this.container.removeEventListener('lostpointercapture', this.releaseCamera);
-    window.removeEventListener('pointerup', this.releaseCamera);
-    window.removeEventListener('pointercancel', this.releaseCamera);
-    window.removeEventListener('blur', this.releaseCameraOnBlur);
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     this.scene.traverse((object) => {

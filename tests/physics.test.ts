@@ -277,7 +277,11 @@ test('ball impacts and sustained string tension cannot move an untouched ken', a
     for (let tick = 0; tick < 600; tick++) {
       physics.step();
       contacted ||= hasKenContact(physics);
-      if (physics.ropeDistance() > ROPE_LENGTH - 0.001) tensionTicks++;
+      // The chord between the holes cuts through the crosspiece. Count
+      // tension along the actual wrapped path, including the ball's arc.
+      assert.ok(physics.ropeDistance() <= ROPE_LENGTH + 1e-6);
+      assert.ok(physics.stringLength() <= ROPE_LENGTH + 1e-6);
+      if (physics.sample(1).stringLoaded && physics.stringLength() > ROPE_LENGTH - 0.0001) tensionTicks++;
       assert.ok(new Vector3().copy(physics.ken.translation()).distanceTo(position) < 1e-7);
       assert.ok(new Quaternion().copy(physics.ken.rotation()).angleTo(rotation) < 1e-7);
       assert.equal(new Vector3().copy(physics.ken.linvel()).length(), 0);
@@ -286,7 +290,7 @@ test('ball impacts and sustained string tension cannot move an untouched ken', a
         'The render string correction must never move the held ken.');
     }
     assert.ok(contacted, 'The scenario must include solid ball-to-ken contact.');
-    assert.ok(tensionTicks > 60, 'The scenario must include sustained string tension.');
+    assert.ok(tensionTicks > 480, 'The scenario must include sustained string tension.');
   });
 });
 

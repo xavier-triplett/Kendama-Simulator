@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Euler, Quaternion, Vector3 } from 'three';
+import { fromPhysicsVector } from '../src/physics-units';
 import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics } from '../src/physics';
 
 const vector = (value: { x: number; y: number; z: number }) => new Vector3().copy(value);
@@ -168,5 +169,50 @@ test('substeps distribute the prescribed grip movement and preserve render inter
       const b = BALL_ANCHOR.clone().applyQuaternion(pose.ballRotation).add(pose.ballPosition);
       assert.ok(a.distanceTo(b) <= ROPE_LENGTH + 1e-6);
     }
+  } finally { physics.dispose(); }
+});
+
+test('a turning hole takes up slack along the ball surface before the end of the tick', async () => {
+  const physics = await createPhysics(1);
+  try {
+    physics.setSpatialMode(true);
+    physics.reset(Math.PI);
+    physics.world.gravity = { x: 0, y: 0, z: 0 };
+    const center = physics.stringLeavesKen().add(new Vector3(0, -0.355, 0));
+    physics.ball.setTranslation(center, true);
+    physics.ball.setRotation(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2 + 0.004), true);
+    physics.ball.setAngvel(new Vector3(0, 0, 180), true);
+    const localCom = vector(fromPhysicsVector(physics.ball.raw.localCom()));
+    const initialCom = localCom.clone().applyQuaternion(physics.ball.rotation()).add(center);
+    physics.step();
+
+    // During the first half the tangent is stationary and there is still
+    // about 22 mm of slack. Only the last fraction of the turn pulls.
+    assert.equal(physics.sample(0.5).stringLoaded, false);
+    // The tied knot offsets the geometric center. Free spin preserves
+    // the center of mass while the geometric center revolves around it.
+    const middle = physics.sample(0.5);
+    const middleCom = localCom.applyQuaternion(middle.ballRotation).add(middle.ballPosition);
+    assert.ok(middleCom.distanceTo(initialCom) < 1e-6);
+    assert.ok(middle.ballPosition.distanceTo(center) > 1e-6);
+    assert.equal(physics.sample(1).stringLoaded, true);
+    assert.ok(Math.abs(physics.stringLength() - ROPE_LENGTH) < 1e-5);
+    assert.ok(physics.ball.linvel().y > 1 && physics.ball.angvel().z < 100);
+    physics.step();
+    assert.equal(physics.sample(1).stringLoaded, false, 'The string releases as the ball unwinds.');
+  } finally { physics.dispose(); }
+});
+
+test('render samples follow the direction of a fast free spin past half a turn', async () => {
+  const physics = await createPhysics(1);
+  try {
+    physics.setSpatialMode(true);
+    physics.ball.setTranslation(new Vector3(0.2, 1, 0), true);
+    physics.ball.setRotation(new Quaternion(), true);
+    physics.ball.setAngvel(new Vector3(0, 0, 420), true);
+    physics.step();
+    const middle = new Vector3(1, 0, 0).applyQuaternion(physics.sample(0.5).ballRotation);
+    assert.ok(middle.y > 0.95, 'A shortest-path interpolation would reverse the spin.');
+    assert.equal(physics.sample(0.5).stringLoaded, false);
   } finally { physics.dispose(); }
 });

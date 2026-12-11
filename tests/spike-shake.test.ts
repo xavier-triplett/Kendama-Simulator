@@ -4,9 +4,54 @@ import { Quaternion, Vector3 } from 'three';
 import { createPhysics, ROPE_LENGTH, STEP } from '../src/physics';
 import { PHYSICS_UNITS_PER_METER } from '../src/physics-units';
 import { GripMotion } from '../src/grip-motion';
-import { SPATIAL_SPIKE_DEMO } from '../src/spike-demo';
+import { SPATIAL_SPIKE_DEMO, SPIKE_DEMO } from '../src/spike-demo';
 import { MODEL_DIMENSIONS as DIM } from '../src/assembly';
 import { hasKenContact } from './contact-helpers';
+
+for (const spatial of [true, false]) {
+  test(`fast reversals on a seated spike in ${spatial ? '3D' : 'plane'} retain support and allow withdrawal`, async () => {
+    const physics = await createPhysics();
+    try {
+      physics.setSpatialMode(spatial);
+      const demo = spatial ? SPATIAL_SPIKE_DEMO : SPIKE_DEMO.map(([x, y, angle]) => [x, y, 0, angle]);
+      for (const [x, y, z, angle] of demo) {
+        physics.target.set(x, y, z);
+        physics.targetAngle = angle;
+        physics.step();
+      }
+      const grip = new GripMotion();
+      grip.reset(physics.target, physics.targetAngle);
+      let contacts = 0, intervals = 0;
+      for (let tick = 0; tick < 120; tick++) {
+        const sign = tick % 6 < 3 ? 1 : -1;
+        grip.target.copy(physics.target);
+        grip.target.x += sign * 0.2;
+        grip.target.y += tick % 2 === 0 ? 0.15 : -0.15;
+        grip.targetAngle = physics.targetAngle + sign * 2;
+        grip.advance(STEP);
+        physics.target.copy(grip.position);
+        physics.targetAngle = grip.angle;
+        physics.step();
+        const tip = new Vector3(0, DIM.spikeTipY, 0).applyQuaternion(physics.ken.rotation())
+          .add(physics.ken.translation()).sub(physics.ball.translation())
+          .applyQuaternion(new Quaternion().copy(physics.ball.rotation()).invert());
+        assert.ok(tip.y > 0 && tip.y < DIM.ballRadius && Math.hypot(tip.x, tip.z) < 0.006);
+        assert.ok(physics.ball.raw.isCcdEnabled());
+        assert.equal(physics.world.maxCcdSubsteps, 4);
+        contacts += Number(physics.lastStepHadKenContact);
+        intervals += physics.lastSubsteps;
+      }
+      assert.ok(contacts >= 110, `Only ${contacts} ticks with solid contact`);
+      assert.ok(intervals < 120 * 5, `Unexpected repeated collision solves: ${intervals}`);
+      for (let i = 0; i < 12; i++) {
+        physics.target.y -= 0.0125;
+        physics.step();
+      }
+      assert.ok(!physics.touchingKen());
+      assert.ok(physics.ball.linvel().y < -0.5);
+    } finally { physics.dispose(); }
+  });
+}
 
 test('continuous reversing drags can carry the spiked ball without losing support', async () => {
   const physics = await createPhysics();

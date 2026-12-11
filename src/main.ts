@@ -1,5 +1,5 @@
 import './style.css';
-import { createPhysics, STEP } from './physics';
+import { createPhysics, MAX_SWING_DAMPING, STEP } from './physics';
 import { KendamaScene } from './scene';
 import { GripInput } from './input';
 import { ImpactAudio } from './impact-audio';
@@ -43,8 +43,10 @@ async function main() {
   const drillSelect = document.querySelector<HTMLSelectElement>('#drill')!;
   const demoButton = document.querySelector<HTMLButtonElement>('#demo')!;
   const attempts = document.querySelector<HTMLElement>('#attempts')!;
+  const params = new URLSearchParams(location.search);
+  const damping = Number(params.get('swingDamping')?.trim() || NaN);
   const [physicsResult, sceneResult] = await Promise.allSettled([
-    createPhysics(0.45 + 0.9144), // Raise the starting grip by three feet.
+    createPhysics(0.45 + 0.9144, damping >= 0 && damping <= MAX_SWING_DAMPING ? damping : undefined),
     KendamaScene.create(app, percent => { status.textContent = `Loading model: ${percent}%`; }),
   ]);
   if (physicsResult.status === 'rejected' || sceneResult.status === 'rejected') {
@@ -56,13 +58,12 @@ async function main() {
   const physics = physicsResult.value;
   physics.setSpatialMode(true);
   const scene = sceneResult.value;
-  scene.setStringObstacle(point => { physics.stringPath.clear(point); });
   const audio = new ImpactAudio();
   let practiceStorage: Storage | null = null;
   try { practiceStorage = window.localStorage; } catch { practiceStorage = null; }
   const practice = new PracticeSession(loadPracticeBests(practiceStorage),
     bests => { savePracticeBests(practiceStorage, bests); });
-  const profile = new URLSearchParams(location.search).has('profile') ? new FrameProfile() : null;
+  const profile = params.has('profile') ? new FrameProfile() : null;
   window.addEventListener('resize', () => scene.resize());
   let demoTick = -1;
   let demoFailures = 0;
@@ -100,7 +101,7 @@ async function main() {
       practice.retry();
       resetPhysicsForPractice();
       input.sync();
-      scene.resetRope();
+      scene.resetCamera();
       updatePracticeHud();
       clearStatus();
     }, () => { cancelDemo(); audio.unlock(); clearStatus(); });
@@ -111,7 +112,7 @@ async function main() {
     physics.reset(physics.targetAngle, physics.targetPitch, physics.targetYaw);
     input.sync();
     practice.retry();
-    scene.resetRope();
+    scene.resetCamera();
     updatePracticeHud();
     clearStatus();
   };
@@ -121,7 +122,7 @@ async function main() {
     resetPhysicsForPractice();
     input.stop();
     practice.ignoreMotion();
-    scene.resetRope();
+    scene.resetCamera();
     updateHud();
     updatePracticeHud();
     clearStatus();
@@ -133,7 +134,7 @@ async function main() {
     if (practice.active && physics.spatial) physics.setSpatialMode(false);
     resetPhysicsForPractice();
     input.stop();
-    scene.resetRope();
+    scene.resetCamera();
     updateHud();
     updatePracticeHud();
     clearStatus();
@@ -144,7 +145,7 @@ async function main() {
     practice.ignoreMotion();
     physics.reset(drill.angle);
     input.stop();
-    scene.resetRope();
+    scene.resetCamera();
     demoTick = 0;
     input.setEnabled(false);
     const stallStages = STALL_DEMO_STAGES[drill.id];
@@ -167,7 +168,7 @@ async function main() {
     demoTick = -1;
     demoSequence = null;
     resetPhysicsForPractice();
-    scene.resetRope();
+    scene.resetCamera();
     input.setEnabled(true);
     updatePracticeHud();
     clearStatus();
@@ -198,6 +199,13 @@ async function main() {
       return;
     }
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isFormControl(event.target)) return;
+    if (['Equal', 'NumpadAdd', 'Minus', 'NumpadSubtract', 'Digit0', 'Numpad0'].includes(event.code)) {
+      event.preventDefault();
+      const step = event.code === 'Equal' || event.code === 'NumpadAdd' ? 1
+        : event.code === 'Minus' || event.code === 'NumpadSubtract' ? -1 : 0;
+      scene.adjustZoom(step);
+      return;
+    }
     if (demoTick >= 0) {
       if (DEMO_LOCKED_KEYS.has(event.code)) event.preventDefault();
       return;
@@ -260,10 +268,15 @@ async function main() {
       return;
     }
     const frameStarted = performance.now();
-    const elapsed = (now - previousTime) / 1000;
-    const frameDelta = Math.min((now - previousTime) / 1000, 0.1);
+    // The first animation timestamp can predate setup or a visibility
+    // change in this same frame. There is no earlier tick to interpolate.
+    const elapsed = Math.max(0, (now - previousTime) / 1000);
+    const frameDelta = Math.min(elapsed, 0.1);
     previousTime = now;
     accumulator += frameDelta * timeScale;
+    // A 60 Hz display normally needs two ticks, a 30 Hz display four.
+    // Allow more time on longer frames while leaving room for rendering.
+    const physicsBudgetMs = Math.max(8, Math.min(18, frameDelta * 1000 * 2 / 3));
     let intervals = 0;
     while (accumulator >= STEP) {
       if (demoTick < 0) input.step(STEP);
@@ -302,15 +315,15 @@ async function main() {
       if (profile) intervals += physics.lastSubsteps;
       audio.observe(physics.ball.linvel(), physics.lastStepHadKenContact, STEP);
       accumulator -= STEP;
-      if (performance.now() - frameStarted >= 8) {
-        accumulator %= STEP;
+      if (performance.now() - frameStarted >= physicsBudgetMs) {
+        // Carry one missed tick through an isolated heavy collision. Drop a
+        // larger backlog so sustained overload cannot build up input lag.
+        if (accumulator >= 2 * STEP) accumulator %= STEP;
         break;
       }
     }
-    const pose = physics.sample(accumulator / STEP);
     const renderingStarted = profile ? performance.now() : 0;
-    scene.render(pose.kenPosition, pose.kenRotation, pose.ballPosition, pose.ballRotation, frameDelta * timeScale,
-      pose.stringBends, pose.stringLoaded);
+    scene.render(physics, Math.min(1, accumulator / STEP), frameDelta * timeScale);
     profile?.record(elapsed, renderingStarted - frameStarted, performance.now() - renderingStarted, intervals);
     frames++;
     requestAnimationFrame(frame);

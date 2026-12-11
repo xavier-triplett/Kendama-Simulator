@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
+import { mechanicalEnergy } from './contact-helpers';
 import { GripMotion } from '../src/grip-motion';
+import { MODEL_DIMENSIONS } from '../src/assembly';
 import { BALL_ANCHOR, KEN_ANCHOR, ROPE_LENGTH, STEP, createPhysics, type KendamaPhysics } from '../src/physics';
 import { RopeVisual } from '../src/rope-visual';
 import { StringPath, type RevolvedSolid } from '../src/string-path';
@@ -40,12 +42,21 @@ function course(physics: KendamaPhysics): Vector3[] {
   return [physics.stringPath.hole, ...physics.stringPath.bends, attachment];
 }
 
-function mechanicalEnergy(physics: KendamaPhysics) {
-  const mass = physics.ball.mass();
-  return mass * 9.81 * physics.ball.translation().y
-    + 0.5 * mass * vector(physics.ball.linvel()).lengthSq()
-    + 0.5 * physics.ball.principalInertia().z * vector(physics.ball.angvel()).lengthSq();
-}
+test('the drilled exit leaves the surrounding crosspiece solid for the cord', async () => {
+  const physics = await createPhysics(RESET_HEIGHT);
+  try {
+    const path = physics.stringPath;
+    assert.equal(path.clear(KEN_ANCHOR.clone()), 0, 'The cord must be able to leave the hole.');
+    // At the center of the crosspiece this point clears the thin shaft
+    // but lies inside the measured 9.9 mm waist of the crosspiece.
+    const probe = new Vector3(0, MODEL_DIMENSIONS.saradoY, -0.0085);
+    assert.ok(path.clear(probe) > 0.002);
+    assert.ok(probe.z < -0.0108);
+    const first = path.bends[0];
+    assert.ok(first.distanceTo(KEN_ANCHOR) < 0.005 && first.z < -0.010,
+      'The hanging cord should bear against the wood just below its exit.');
+  } finally { physics.dispose(); }
+});
 
 test('a string with a clear run goes straight from its hole', () => {
   const path = new StringPath(post(), new Vector3(0.05, 0.03, 0), CORD_RADIUS);

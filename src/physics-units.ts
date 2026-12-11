@@ -32,6 +32,7 @@ export class MetricBody {
   setNextKinematicRotation(q: RAPIER.Rotation) { this.raw.setNextKinematicRotation(q); }
   setAngvel(v: RAPIER.Vector, wake: boolean) { this.raw.setAngvel(v, wake); }
   applyImpulse(v: RAPIER.Vector, wake: boolean) { this.raw.applyImpulse(toPhysicsVector(v), wake); }
+  applyTorqueImpulse(v: RAPIER.Vector, wake: boolean) { this.raw.applyTorqueImpulse(scaled(v, SCALE ** 2), wake); }
   addForce(v: RAPIER.Vector, wake: boolean) { this.raw.addForce(toPhysicsVector(v), wake); }
   addTorque(v: RAPIER.Vector, wake: boolean) { this.raw.addTorque(scaled(v, SCALE ** 2), wake); }
   resetForces(wake: boolean) { this.raw.resetForces(wake); }
